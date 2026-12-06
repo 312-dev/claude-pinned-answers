@@ -13,7 +13,8 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { PinnedAnswer, PinnedBoard, PinnedImage } from '../types'
+import type { PinnedBoard, PinnedImage } from '../types'
+import { addPin, closeByPerson, isPaneWanted, removePins, startTurn } from './board'
 
 const PANE = 'pinned-answers'
 // Transparent: no fill under the cards, which carry their own borders.
@@ -31,7 +32,6 @@ const board = atom({ plugin: 'pinned-answers', key: 'board' } as const, EMPTY, {
   shape: 'board-1',
 })
 const expanded = atom({ plugin: 'pinned-answers', key: 'expanded' } as const, null)
-const snoozed = atom({ plugin: 'pinned-answers', key: 'snoozed' } as const, false)
 
 const PIN_DESCRIPTION = [
   'Whenever you answer a question the user asked (as opposed to doing a task they asked for),',
@@ -112,19 +112,17 @@ async function openCard($: EngineInterface): Promise<string | null> {
 }
 
 // Opens or closes the pane to match the board: shown while any unacked
-// answer is older than the current turn, unless the user closed it by hand
-// and nothing new has been pinned since.
+// answer is older than the current turn.
 async function sync($: EngineInterface): Promise<void> {
   const b = await read($, board)
-  const isSnoozed = await read($, snoozed)
-  const isWanted = !isSnoozed && b.pins.some(p => p.turn < b.turn)
+  const isWanted = isPaneWanted(b)
   const isOpen = (await $.ui.panes()).some(p => p.id === PANE)
   if (isWanted && !isOpen) await $.ui.open(PANE_OPEN)
   if (!isWanted && isOpen) await $.ui.close({ id: PANE })
 }
 
 async function remove($: EngineInterface, gone: readonly string[]): Promise<PinnedBoard> {
-  const b = await update($, board, b => ({ ...b, pins: b.pins.filter(p => !gone.includes(p.id)) }), { lasts: 'transcript' })
+  const b = await update($, board, b => removePins(b, gone), { lasts: 'transcript' })
   await sync($)
   return b
 }
@@ -137,19 +135,9 @@ async function pin($: EngineInterface, input: PinInput) {
   const image = imagePath === '' ? null : await readPng($, imagePath)
   if (imagePath !== '' && image === null) return { deny: `pin_answer: ${imagePath} is not a readable PNG (give an absolute path).` }
   const gone = ids(input.supersedes)
-  let id = ''
-  const b = await update(
-    $,
-    board,
-    b => {
-      id = `a${b.seq + 1}`
-      const added: PinnedAnswer = { id, topic, question: text(input.question), answer, at: Date.now(), turn: b.turn }
-      if (image !== null) added.image = image
-      return { ...b, seq: b.seq + 1, pins: [...b.pins.filter(p => !gone.includes(p.id)), added] }
-    },
-    { lasts: 'transcript' },
-  )
-  await update($, snoozed, () => false)
+  const added = { topic, question: text(input.question), answer, at: Date.now(), ...(image === null ? {} : { image }) }
+  const b = await update($, board, b => addPin(b, added, gone), { lasts: 'transcript' })
+  const id = b.pins.at(-1)?.id ?? ''
   await update($, expanded, () => null)
   await sync($)
   return { result: `Pinned as ${id}. ${summary(b)}` }
@@ -216,7 +204,7 @@ export const register: Register = on => {
   // which is what makes an earlier pin worth showing.
   on('turn.start', async ($, e, next) => {
     if (e.agentId === undefined) {
-      await update($, board, b => ({ ...b, turn: b.turn + 1 }), { lasts: 'transcript' })
+      await update($, board, startTurn, { lasts: 'transcript' })
       await sync($)
     }
     return next(e)
@@ -240,12 +228,14 @@ export const register: Register = on => {
   })
 
   on('ui.close', async ($, e, next) => {
-    if (e.id === PANE && e.origin.kind === 'person') await update($, snoozed, () => true)
+    if (e.id === PANE && e.origin.kind === 'person') {
+      await update($, board, closeByPerson, { lasts: 'transcript' })
+      await update($, expanded, () => null)
+    }
     return next(e)
   })
 
   on('command.run', { command: 'answers' }, async $ => {
-    await update($, snoozed, () => false)
     const b = await read($, board)
     await $.ui.open(PANE_OPEN)
     return { text: summary(b) }

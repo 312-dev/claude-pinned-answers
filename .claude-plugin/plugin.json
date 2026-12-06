@@ -1,6 +1,6 @@
 {
   "name": "pinned-answers",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "A side pane of answers Claude pinned to your questions, each cleared when you ack it or a later answer supersedes it.",
   "types": "./types/index.d.ts",
   "license": "MIT",

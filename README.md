@@ -11,7 +11,7 @@ When you ask a question mid-task, the answer scrolls away as soon as the work go
 - It stays hidden while the only open answer is the one in the latest reply: that answer is already on screen.
 - It opens once any open answer is older than the current turn, and closes again when nothing older is left.
 - The newest of the older answers starts expanded; the rest are collapsed to their header.
-- If you close the pane yourself, it stays closed until Claude pins something new. `/answers` opens it at any time.
+- Closing the pane yourself acks every answer on it, so it stays closed until Claude pins a new answer and that answer is no longer the latest reply. `/answers` opens it at any time.
 
 ## Keys and commands
 

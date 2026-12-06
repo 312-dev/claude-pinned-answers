@@ -38,8 +38,6 @@ declare module 'claude-code' {
       board: Shaped<PinnedBoard>
       /** The card the user expanded; null means the default card. */
       expanded: string | null
-      /** True once the user closed the pane by hand; a new pin clears it. */
-      snoozed: boolean
     }
   }
 }
