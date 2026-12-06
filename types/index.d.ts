@@ -15,8 +15,8 @@ export type PinnedAnswer = {
   image?: PinnedImage
   /** When it was pinned, epoch milliseconds. */
   at: number
-  /** The main-loop turn it was pinned in (see PinnedBoard.turn). */
-  turn: number
+  /** The main-loop model request it was pinned in (see PinnedBoard.step). */
+  step: number
 }
 
 /** A PNG on this machine, with its pixel size read from its header. */
@@ -26,8 +26,8 @@ export type PinnedImage = { path: string; width: number; height: number }
 export type PinnedBoard = {
   /** Unacked answers, oldest first. */
   pins: PinnedAnswer[]
-  /** Main-loop turns started so far; a pin from an earlier turn is no longer on screen. */
-  turn: number
+  /** Main-loop model requests started so far; a pin two or more behind has later output below it. */
+  step: number
   /** The last id number handed out. */
   seq: number
 }

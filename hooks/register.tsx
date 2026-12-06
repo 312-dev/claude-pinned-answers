@@ -4,9 +4,10 @@
 // markdown answer, optional PNG shown as a thumbnail that opens on click) and
 // clears one with clear_answers, or by naming it in a
 // later pin's `supersedes`. The user acks a card in the pane (click, or
-// ctrl+x tab then `x`) or with /ack. The pane shows only while some unacked
-// answer is older than the current turn: an answer from the turn on screen
-// is already readable in the chat. The board is kept with the conversation
+// ctrl+x tab then `x`) or with /ack; sending a new prompt or closing the pane
+// acks every answer pinned so far. The pane shows only while some answer of
+// the current turn has more output below it than its own reply: one that is
+// still the latest message is already readable in the chat. The board is kept with the conversation
 // (`lasts: "transcript"`), so it comes back on --resume and starts empty
 // after /clear.
 
@@ -14,7 +15,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { PinnedBoard, PinnedImage } from '../types'
-import { addPin, closeByPerson, isPaneWanted, removePins, startTurn } from './board'
+import { addPin, closeByPerson, isBehind, isPaneWanted, removePins, startStep, startTurn } from './board'
 
 const PANE = 'pinned-answers'
 // Transparent: no fill under the cards, which carry their own borders.
@@ -25,11 +26,11 @@ const TEAL = '#3AA99F'
 const BLUE = '#4385BE'
 const EDGE = '#343331'
 
-const EMPTY: PinnedBoard = { pins: [], turn: 0, seq: 0 }
+const EMPTY: PinnedBoard = { pins: [], step: 0, seq: 0 }
 // Change the tag when PinnedBoard's fields change: values an earlier version
 // stored then read as EMPTY instead of as the wrong shape.
 const board = atom({ plugin: 'pinned-answers', key: 'board' } as const, EMPTY, {
-  shape: 'board-1',
+  shape: 'board-2',
 })
 const expanded = atom({ plugin: 'pinned-answers', key: 'expanded' } as const, null)
 
@@ -44,8 +45,9 @@ const PIN_DESCRIPTION = [
 ].join(' ')
 
 const CLEAR_DESCRIPTION = [
-  'Clear pinned answers by id: when the user says in chat that they have read or accepted one',
-  "(reason 'acked'), or when later work makes one wrong or moot (reason 'superseded').",
+  'Clear pinned answers by id when later work in the same reply makes one wrong or moot',
+  "(reason 'superseded'), or the user acks one there (reason 'acked').",
+  "The user's next message acks every open answer by itself, so there is no need to clear them then.",
   'Returns the ids of the answers still open.',
 ].join(' ')
 
@@ -97,10 +99,10 @@ function summary(b: PinnedBoard): string {
   return 'Open: ' + b.pins.map(p => `${p.id} (${p.topic})`).join(', ')
 }
 
-// The card that starts expanded: the newest answer older than the current
-// turn, else the newest one.
+// The card that starts expanded: the newest answer with output below it,
+// else the newest one.
 function defaultCard(b: PinnedBoard): string | null {
-  const older = b.pins.filter(p => p.turn < b.turn)
+  const older = b.pins.filter(p => isBehind(b, p))
   return (older[older.length - 1] ?? b.pins[b.pins.length - 1])?.id ?? null
 }
 
@@ -112,7 +114,7 @@ async function openCard($: EngineInterface): Promise<string | null> {
 }
 
 // Opens or closes the pane to match the board: shown while any unacked
-// answer is older than the current turn.
+// answer has later output below it (see board.ts).
 async function sync($: EngineInterface): Promise<void> {
   const b = await read($, board)
   const isWanted = isPaneWanted(b)
@@ -200,14 +202,24 @@ export const register: Register = on => {
   on('tool.call', { tool: PIN_TOOL }, async ($, e) => pin($, e as unknown as PinInput))
   on('tool.call', { tool: CLEAR_TOOL }, async ($, e) => clear($, e as unknown as ClearInput))
 
-  // A new main-loop turn pushes the last answer off the bottom of the chat,
-  // which is what makes an earlier pin worth showing.
+  // A new prompt from the user acks every answer pinned before it.
   on('turn.start', async ($, e, next) => {
     if (e.agentId === undefined) {
       await update($, board, startTurn, { lasts: 'transcript' })
+      await update($, expanded, () => null)
       await sync($)
     }
     return next(e)
+  })
+
+  // Each main-loop model request adds output below the answers pinned before
+  // it, which is what makes one worth showing in the pane.
+  on('turn.step', async function* ($, e, next) {
+    if (e.agentId === undefined) {
+      await update($, board, startStep, { lasts: 'transcript' })
+      await sync($)
+    }
+    return yield* next(e)
   })
 
   // `x` while the pane has the keyboard acks the expanded card. A key hook
@@ -305,7 +317,7 @@ export const register: Register = on => {
           <Button key={`hdr:${p.id}`} plain onPress={toggle(p.id)}>
             <Text color={TEAL}>{p.topic}</Text>
           </Button>
-          <Text dimColor>{p.turn < b.turn ? hhmm(p.at) : `${hhmm(p.at)} latest`}</Text>
+          <Text dimColor>{isBehind(b, p) ? hhmm(p.at) : `${hhmm(p.at)} latest`}</Text>
         </Box>,
       ]
       if (isOpen) {

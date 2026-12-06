@@ -2,16 +2,17 @@
 
 A Claude Code plugin that keeps Claude's answers to your questions in a side pane until you acknowledge them.
 
-When you ask a question mid-task, the answer scrolls away as soon as the work goes on. With this plugin Claude pins each answer (a topic, your question, and the full answer) as a card in a pane beside the chat. A card stays until you ack it, or until Claude supersedes it with a later answer.
+When you ask a question mid-task, the answer scrolls away as soon as the work goes on. With this plugin Claude pins each answer (a topic, your question, and the full answer) as a card in a pane beside the chat. A card stays until you ack it, or until Claude supersedes it with a later answer. Sending your next message counts as having seen it.
 
 ![The Answers pane docked beside the chat, one card expanded](docs/screenshot.png)
 
 ## When the pane shows
 
-- It stays hidden while the only open answer is the one in the latest reply: that answer is already on screen.
-- It opens once any open answer is older than the current turn, and closes again when nothing older is left.
-- The newest of the older answers starts expanded; the rest are collapsed to their header.
-- Closing the pane yourself acks every answer on it, so it stays closed until Claude pins a new answer and that answer is no longer the latest reply. `/answers` opens it at any time.
+- It stays hidden while an answer is still the latest message: it is already on screen.
+- It opens when Claude keeps working after answering, so more output lands below the answer, and closes again when no such answer is left.
+- Sending a new message acks every answer pinned before it, so the pane closes and only answers from the new turn can bring it back.
+- The newest answer with output below it starts expanded; the rest are collapsed to their header.
+- Closing the pane yourself also acks every answer on it. `/answers` opens it at any time.
 
 ## Keys and commands
 
