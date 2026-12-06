@@ -1,0 +1,5 @@
+{
+  "name": "claude-pinned-answers",
+  "owner": { "name": "312-dev" },
+  "plugins": [{ "name": "pinned-answers", "source": "./" }]
+}

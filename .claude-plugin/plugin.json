@@ -1,0 +1,8 @@
+{
+  "name": "pinned-answers",
+  "version": "0.1.0",
+  "description": "A side pane of answers Claude pinned to your questions, each cleared when you ack it or a later answer supersedes it.",
+  "types": "./types/index.d.ts",
+  "license": "MIT",
+  "homepage": "https://github.com/312-dev/claude-pinned-answers"
+}

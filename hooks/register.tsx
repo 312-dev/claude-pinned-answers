@@ -1,0 +1,347 @@
+// pinned-answers: a side pane of answers Claude pinned to the user's questions.
+//
+// Claude pins an answer with the pin_answer tool (topic, question, full
+// markdown answer, optional PNG shown as a thumbnail that opens on click) and
+// clears one with clear_answers, or by naming it in a
+// later pin's `supersedes`. The user acks a card in the pane (click, or
+// ctrl+x tab then `x`) or with /ack. The pane shows only while some unacked
+// answer is older than the current turn: an answer from the turn on screen
+// is already readable in the chat. The board is kept with the conversation
+// (`lasts: "transcript"`), so it comes back on --resume and starts empty
+// after /clear.
+
+import { atom, read, update } from 'claude-code'
+import type { EngineInterface, Register } from 'claude-code'
+
+import type { PinnedAnswer, PinnedBoard, PinnedImage } from '../types'
+
+const PANE = 'pinned-answers'
+// Transparent: no fill under the cards, which carry their own borders.
+const PANE_OPEN = { id: PANE, title: 'Answers', backgroundColor: 'transparent' } as const
+const PIN_TOOL = 'mcp__pinned-answers__pin_answer'
+const CLEAR_TOOL = 'mcp__pinned-answers__clear_answers'
+const TEAL = '#3AA99F'
+const BLUE = '#4385BE'
+const EDGE = '#343331'
+
+const EMPTY: PinnedBoard = { pins: [], turn: 0, seq: 0 }
+// Change the tag when PinnedBoard's fields change: values an earlier version
+// stored then read as EMPTY instead of as the wrong shape.
+const board = atom({ plugin: 'pinned-answers', key: 'board' } as const, EMPTY, {
+  shape: 'board-1',
+})
+const expanded = atom({ plugin: 'pinned-answers', key: 'expanded' } as const, null)
+const snoozed = atom({ plugin: 'pinned-answers', key: 'snoozed' } as const, false)
+
+const PIN_DESCRIPTION = [
+  'Whenever you answer a question the user asked (as opposed to doing a task they asked for),',
+  'call this in that same reply to pin the answer in a side pane, where it stays until they acknowledge it.',
+  'Pass the answer restated in full:',
+  'a few sentences of markdown, self-contained, readable without the chat around it.',
+  'Skip it for chit-chat, confirmations and progress reports on a task.',
+  'When this answer replaces an earlier pinned one (a correction, or the same question answered again),',
+  'list the earlier ids in `supersedes` and they clear. Returns the ids of the answers still open.',
+].join(' ')
+
+const CLEAR_DESCRIPTION = [
+  'Clear pinned answers by id: when the user says in chat that they have read or accepted one',
+  "(reason 'acked'), or when later work makes one wrong or moot (reason 'superseded').",
+  'Returns the ids of the answers still open.',
+].join(' ')
+
+
+type PinInput = { topic?: unknown; question?: unknown; answer?: unknown; image?: unknown; supersedes?: unknown }
+
+// A cell is about twice as tall as it is wide, so a picture W px wide and H px
+// tall fills `columns` cells across and columns * H / W * CELL_ASPECT rows down.
+const CELL_ASPECT = 0.5
+const MAX_IMAGE_ROWS = 20
+// Bytes up to this size travel with the drawing, which works inside tmux too;
+// a larger file is named instead, for the terminal to read itself.
+const MAX_INLINE_BYTES = 2 * 1024 * 1024
+
+// Reads a PNG's pixel size from its IHDR chunk; null for anything else.
+async function readPng($: EngineInterface, path: string): Promise<PinnedImage | null> {
+  if (!path.startsWith('/')) return null
+  const head = await $.fs.read(path, { as: 'bytes', length: 24 }).catch(() => null)
+  if (head === null) return null
+  const b = Uint8Array.from(atob(head.base64), c => c.charCodeAt(0))
+  const isPng = b.length === 24 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47
+  if (!isPng) return null
+  const at = (i: number) => b[i] ?? 0
+  const u32 = (i: number) => ((at(i) << 24) | (at(i + 1) << 16) | (at(i + 2) << 8) | at(i + 3)) >>> 0
+  return { path, width: u32(16), height: u32(20) }
+}
+
+function basename(path: string): string {
+  return path.slice(path.lastIndexOf('/') + 1)
+}
+type ClearInput = { ids?: unknown; reason?: unknown }
+
+function text(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : ''
+}
+
+function ids(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : []
+}
+
+function hhmm(at: number): string {
+  const d = new Date(at)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+function summary(b: PinnedBoard): string {
+  if (b.pins.length === 0) return 'No pinned answers are open.'
+  return 'Open: ' + b.pins.map(p => `${p.id} (${p.topic})`).join(', ')
+}
+
+// The card that starts expanded: the newest answer older than the current
+// turn, else the newest one.
+function defaultCard(b: PinnedBoard): string | null {
+  const older = b.pins.filter(p => p.turn < b.turn)
+  return (older[older.length - 1] ?? b.pins[b.pins.length - 1])?.id ?? null
+}
+
+// The expanded card: the one the user chose, else the default.
+async function openCard($: EngineInterface): Promise<string | null> {
+  const b = await read($, board)
+  const chosen = await read($, expanded)
+  return b.pins.some(p => p.id === chosen) ? chosen : defaultCard(b)
+}
+
+// Opens or closes the pane to match the board: shown while any unacked
+// answer is older than the current turn, unless the user closed it by hand
+// and nothing new has been pinned since.
+async function sync($: EngineInterface): Promise<void> {
+  const b = await read($, board)
+  const isSnoozed = await read($, snoozed)
+  const isWanted = !isSnoozed && b.pins.some(p => p.turn < b.turn)
+  const isOpen = (await $.ui.panes()).some(p => p.id === PANE)
+  if (isWanted && !isOpen) await $.ui.open(PANE_OPEN)
+  if (!isWanted && isOpen) await $.ui.close({ id: PANE })
+}
+
+async function remove($: EngineInterface, gone: readonly string[]): Promise<PinnedBoard> {
+  const b = await update($, board, b => ({ ...b, pins: b.pins.filter(p => !gone.includes(p.id)) }), { lasts: 'transcript' })
+  await sync($)
+  return b
+}
+
+async function pin($: EngineInterface, input: PinInput) {
+  const topic = text(input.topic)
+  const answer = text(input.answer)
+  if (topic === '' || answer === '') return { deny: 'pin_answer needs a topic and an answer.' }
+  const imagePath = text(input.image)
+  const image = imagePath === '' ? null : await readPng($, imagePath)
+  if (imagePath !== '' && image === null) return { deny: `pin_answer: ${imagePath} is not a readable PNG (give an absolute path).` }
+  const gone = ids(input.supersedes)
+  let id = ''
+  const b = await update(
+    $,
+    board,
+    b => {
+      id = `a${b.seq + 1}`
+      const added: PinnedAnswer = { id, topic, question: text(input.question), answer, at: Date.now(), turn: b.turn }
+      if (image !== null) added.image = image
+      return { ...b, seq: b.seq + 1, pins: [...b.pins.filter(p => !gone.includes(p.id)), added] }
+    },
+    { lasts: 'transcript' },
+  )
+  await update($, snoozed, () => false)
+  await update($, expanded, () => null)
+  await sync($)
+  return { result: `Pinned as ${id}. ${summary(b)}` }
+}
+
+async function clear($: EngineInterface, input: ClearInput) {
+  const b = await remove($, ids(input.ids))
+  return { result: `Cleared. ${summary(b)}` }
+}
+
+export const register: Register = on => {
+  on('session.start', async ($, e, next) => {
+    await $.tool.register({
+      name: 'pin_answer',
+      title: 'Pin answer',
+      description: PIN_DESCRIPTION,
+      isDeferred: false,
+      isConcurrencySafe: true,
+      inputSchema: {
+        type: 'object',
+        properties: {
+          topic: { type: 'string', description: 'Two or three words naming the subject, e.g. "auth retries".' },
+          question: { type: 'string', description: "The user's question, restated in one line." },
+          answer: { type: 'string', description: 'The full answer in markdown, a few sentences, self-contained.' },
+          image: { type: 'string', description: 'Optional absolute path to a PNG that goes with the answer (a chart, a screenshot); shown as a thumbnail.' },
+          supersedes: { type: 'array', items: { type: 'string' }, description: 'Ids of earlier pinned answers this one replaces.' },
+        },
+        required: ['topic', 'question', 'answer'],
+        additionalProperties: false,
+      },
+    })
+    await $.tool.register({
+      name: 'clear_answers',
+      title: 'Clear pinned answers',
+      description: CLEAR_DESCRIPTION,
+      isDeferred: false,
+      isConcurrencySafe: true,
+      inputSchema: {
+        type: 'object',
+        properties: {
+          ids: { type: 'array', items: { type: 'string' } },
+          reason: { type: 'string', enum: ['acked', 'superseded'] },
+        },
+        required: ['ids'],
+        additionalProperties: false,
+      },
+    })
+    await $.command.register({ name: 'answers', description: 'Show the pinned answers pane' })
+    await $.command.register({
+      name: 'ack',
+      description: 'Acknowledge the expanded pinned answer (or: /ack all, /ack <id>)',
+      argumentHint: '[all | id]',
+    })
+    await sync($)
+    return next(e)
+  })
+
+  // Served at tool.call, which answers the call ahead of the permission
+  // prompt: pinning only writes this mod's own state.
+  on('tool.call', { tool: PIN_TOOL }, async ($, e) => pin($, e as unknown as PinInput))
+  on('tool.call', { tool: CLEAR_TOOL }, async ($, e) => clear($, e as unknown as ClearInput))
+
+  // A new main-loop turn pushes the last answer off the bottom of the chat,
+  // which is what makes an earlier pin worth showing.
+  on('turn.start', async ($, e, next) => {
+    if (e.agentId === undefined) {
+      await update($, board, b => ({ ...b, turn: b.turn + 1 }), { lasts: 'transcript' })
+      await sync($)
+    }
+    return next(e)
+  })
+
+  // `x` while the pane has the keyboard acks the expanded card. A key hook
+  // rather than a Button hotkey, so the button can read "[x] ack".
+  on('ui.key', { component: 'Pane', requestId: PANE, key: 'x' }, async $ => {
+    const id = await openCard($)
+    if (id !== null) {
+      await remove($, [id])
+      await update($, expanded, () => null)
+    }
+    return {}
+  })
+
+  // A pane outlasts /clear, but the board does not: the new chat starts empty.
+  on('session.end', async ($, e, next) => {
+    if (e.reason === 'clear') await $.ui.close({ id: PANE })
+    return next(e)
+  })
+
+  on('ui.close', async ($, e, next) => {
+    if (e.id === PANE && e.origin.kind === 'person') await update($, snoozed, () => true)
+    return next(e)
+  })
+
+  on('command.run', { command: 'answers' }, async $ => {
+    await update($, snoozed, () => false)
+    const b = await read($, board)
+    await $.ui.open(PANE_OPEN)
+    return { text: summary(b) }
+  })
+
+  on('command.run', { command: 'ack' }, async ($, e) => {
+    const b = await read($, board)
+    const arg = e.args.trim()
+    const target = arg === 'all' ? b.pins.map(p => p.id) : arg !== '' ? [arg] : [(await read($, expanded)) ?? defaultCard(b)]
+    const gone = target.filter((id): id is string => id !== null && b.pins.some(p => p.id === id))
+    if (gone.length === 0) return { text: 'Nothing to ack.' }
+    const left = await remove($, gone)
+    await update($, expanded, () => null)
+    return { text: `Acked ${gone.join(', ')}. ${summary(left)}` }
+  })
+
+  on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
+    const { Box, Text, Button, Markdown, Image } = $.ui.resolve(e)
+    const b = await read($, board)
+    const openId = await openCard($)
+
+    const ack = (id: string) => async () => {
+      await remove($, [id])
+      await update($, expanded, () => null)
+    }
+    const toggle = (id: string) => () => update($, expanded, () => (id === openId ? '' : id))
+
+    // The picture fills the card's width at the PNG's own aspect, up to
+    // MAX_IMAGE_ROWS; a click opens the full file. Five columns go to the
+    // card's border and padding (four) and the column a Button card keeps at
+    // its left for the focus bar (one).
+    const thumbnail = async (img: PinnedImage) => {
+      const room = Math.max(8, e.props.bodyColumns - 5)
+      let columns = room
+      let rows = Math.round((columns * img.height * CELL_ASPECT) / img.width)
+      if (rows > MAX_IMAGE_ROWS) {
+        rows = MAX_IMAGE_ROWS
+        columns = Math.max(1, Math.round((rows * img.width) / (img.height * CELL_ASPECT)))
+      }
+      rows = Math.max(1, Math.min(255, rows))
+      columns = Math.min(255, columns)
+      const stat = await $.fs.stat(img.path).catch(() => null)
+      if (stat === null) return <Text dimColor>{`🖼 ${basename(img.path)} (missing)`}</Text>
+      const source =
+        stat.size <= MAX_INLINE_BYTES
+          ? { png: (await $.fs.read(img.path, { as: 'bytes' })).base64 }
+          : { file: img.path, format: 'png' as const }
+      const open = async () => {
+        const { sysname } = await $.session.machine()
+        await $.process.run([sysname === 'Darwin' ? 'open' : 'xdg-open', img.path])
+      }
+      return (
+        <Button key={`img:${img.path}`} plain label={`Open ${basename(img.path)}`} onPress={open}>
+          <Box flexDirection="column">
+            <Image source={source} columns={columns} rows={rows} alt={`🖼 ${basename(img.path)}`} />
+            <Text dimColor>{`🖼 ${basename(img.path)} · click to open`}</Text>
+          </Box>
+        </Button>
+      )
+    }
+
+    const cards = []
+    for (const p of b.pins) {
+      const isOpen = p.id === openId
+      const parts = [
+        <Box key={`h:${p.id}`} flexDirection="row" justifyContent="space-between">
+          <Button key={`hdr:${p.id}`} plain onPress={toggle(p.id)}>
+            <Text color={TEAL}>{p.topic}</Text>
+          </Button>
+          <Text dimColor>{p.turn < b.turn ? hhmm(p.at) : `${hhmm(p.at)} latest`}</Text>
+        </Box>,
+      ]
+      if (isOpen) {
+        if (p.question !== '') parts.push(<Text dimColor italic>{p.question}</Text>)
+        parts.push(<Markdown text={p.answer} />)
+        if (p.image !== undefined) parts.push(await thumbnail(p.image))
+        parts.push(
+          <Button key={`ack:${p.id}`} plain dimColor onPress={ack(p.id)}>
+            [x] ack
+          </Button>,
+        )
+      }
+      cards.push(
+        <Box key={`card:${p.id}`} flexDirection="column" borderStyle="round" borderColor={isOpen ? BLUE : EDGE} paddingX={1}>
+          {parts}
+        </Box>,
+      )
+    }
+
+    return (
+      <Box flexDirection="column">
+        <Text dimColor>{`📌 ANSWERS · ${b.pins.length} open`}</Text>
+        <Box flexDirection="column" overflowY="scroll" flexGrow={1}>
+          {b.pins.length === 0 ? <Text dimColor>Nothing pinned.</Text> : cards}
+        </Box>
+      </Box>
+    )
+  })
+}
