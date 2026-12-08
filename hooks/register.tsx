@@ -5,8 +5,10 @@
 // clears one with clear_answers, or by naming it in a
 // later pin's `supersedes`. The user acks a card in the pane (click, or
 // ctrl+x tab then `x`) or with /ack; sending a new prompt or closing the pane
-// acks every answer pinned so far. The pane shows only while some answer of
-// the current turn has more output below it than its own reply: one that is
+// acks every answer pinned so far. Only the person's own prompts ack: a turn
+// started by another session's message or a task notification does not. The
+// pane shows only while some open answer has more output below it than its
+// own reply: one that is
 // still the latest message is already readable in the chat. The board is kept with the conversation
 // (`lasts: "transcript"`), so it comes back on --resume and starts empty
 // after /clear.
@@ -21,6 +23,9 @@ const PANE = 'pinned-answers'
 // Transparent: no fill under the cards, which carry their own borders.
 const PANE_OPEN = { id: PANE, title: 'Answers', backgroundColor: 'transparent' } as const
 const PIN_TOOL = 'mcp__pinned-answers__pin_answer'
+// Prompt origins that are the person's own: typed at the terminal, or sent
+// through the Remote Control bridge from a phone or the web.
+const PERSON_ORIGINS: ReadonlySet<string> = new Set(['composer', 'bridge'])
 const CLEAR_TOOL = 'mcp__pinned-answers__clear_answers'
 const TEAL = '#3AA99F'
 const BLUE = '#4385BE'
@@ -202,9 +207,12 @@ export const register: Register = on => {
   on('tool.call', { tool: PIN_TOOL }, async ($, e) => pin($, e as unknown as PinInput))
   on('tool.call', { tool: CLEAR_TOOL }, async ($, e) => clear($, e as unknown as ClearInput))
 
-  // A new prompt from the user acks every answer pinned before it.
-  on('turn.start', async ($, e, next) => {
-    if (e.agentId === undefined) {
+  // A prompt the person sent (Enter at the prompt, or through Remote Control)
+  // acks every answer pinned before it. Turns that other senders start, such
+  // as another session's message or a background task's notification, leave
+  // the answers open: the person has not read them yet.
+  on('prompt.submit', async ($, e, next) => {
+    if (PERSON_ORIGINS.has(e.origin.kind)) {
       await update($, board, startTurn, { lasts: 'transcript' })
       await update($, expanded, () => null)
       await sync($)

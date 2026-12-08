@@ -1,6 +1,6 @@
 // Tests for pinned-answers: the visibility rule (hidden while an answer is
 // still the latest message, shown once a later model request adds output
-// below it, all acked by the next prompt), clearing by supersede, and acking
+// below it, all acked by the person's next prompt but not a peer's), clearing by supersede, and acking
 // from the pane.
 
 import { expect, test } from 'claude-code/testing'
@@ -48,6 +48,8 @@ test('the pane follows the visibility rule, supersede and ack', async ($, on) =>
   }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('turn.start', () => ({ turnId: `t${++turns}` }))
+  const seen: string[] = []
+  on('prompt.submit', (_, e) => (seen.push(e.origin.kind), { value: undefined, text: e.text }))
   on('turn.step', stepStub)
 
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
@@ -73,8 +75,16 @@ test('the pane follows the visibility rule, supersede and ack', async ($, on) =>
   await step()
   expect(open.has('pinned-answers')).toBe(true)
 
+  // Another session's message starts a turn of its own: a2 stays open.
+  await $.prompt.submit({ text: 'from a peer', origin: { kind: 'peer' } } as never)
   await turn()
-  expect(open.has('pinned-answers')).toBe(false) // the new prompt acked a2
+  await step()
+  expect(open.has('pinned-answers')).toBe(true)
+
+  await $.prompt.submit({ text: 'q', origin: { kind: 'composer' } } as never)
+  await turn()
+  expect(open.has('pinned-answers')).toBe(false) // the person's prompt acked a2
+  expect(seen).toEqual(['peer', 'composer'])
   await $.tool.call({ tool: PIN, topic: 'third', question: 'q3?', answer: 'three' })
   await step()
   await step()
