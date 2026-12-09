@@ -135,3 +135,27 @@ test('an answer with a PNG shows a thumbnail sized from its header', async ($, o
   expect(ran).toEqual([['open', '/tmp/chart.png']])
   await ui.unmount()
 })
+
+test('a pane with no room to show leaves a status-line hint', async ($, on) => {
+  // A terminal under 144 columns: the engine keeps an unasked pane undrawn.
+  const open = new Set<string>()
+  const statuses: (string | undefined)[] = []
+  on('tool.register', (_, e) => ({ value: { tool: `mcp__pinned-answers__${e.name}` } }))
+  on('command.register', (_, e) => ({ value: { command: e.name } }))
+  on('ui.open', (_, e) => (open.add(e.id), { value: { isPlaced: false, reason: 'narrow' } }))
+  on('ui.panes', () => ({ value: [...open].map(id => ({ id, title: id, isShown: false, isFocused: false, isPlaced: false })) }))
+  on('ui.status', (_, e) => (statuses.push(e.text), { value: undefined }))
+  on('ui.close', (_, e) => (open.delete(e.id), { value: undefined }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('turn.start', () => ({ turnId: 't1' }))
+  on('turn.step', stepStub)
+
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.turn.start({ text: 'q', turnId: 't1' })
+  await $.tool.call({ tool: PIN, topic: 'narrow', question: 'q?', answer: 'a' })
+  for (const index of [0, 1]) for await (const _ of $.turn.step({ turnId: 't1', index, model: 'm', messageCount: 0 })) void _
+  expect(statuses.at(-1)).toBe('📌 1 pinned · /answers to show')
+
+  await $.tool.call({ tool: CLEAR, ids: ['a1'], reason: 'acked' })
+  expect(statuses.at(-1)).toBe(undefined)
+})

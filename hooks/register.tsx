@@ -8,7 +8,8 @@
 // acks every answer pinned so far. Only the person's own prompts ack: a turn
 // started by another session's message or a task notification does not. The
 // pane shows only while some open answer has more output below it than its
-// own reply: one that is
+// own reply (where the terminal is too narrow to place it, the status line
+// points to /answers instead): one that is
 // still the latest message is already readable in the chat. The board is kept with the conversation
 // (`lasts: "transcript"`), so it comes back on --resume and starts empty
 // after /clear.
@@ -123,9 +124,13 @@ async function openCard($: EngineInterface): Promise<string | null> {
 async function sync($: EngineInterface): Promise<void> {
   const b = await read($, board)
   const isWanted = isPaneWanted(b)
-  const isOpen = (await $.ui.panes()).some(p => p.id === PANE)
-  if (isWanted && !isOpen) await $.ui.open(PANE_OPEN)
-  if (!isWanted && isOpen) await $.ui.close({ id: PANE })
+  const pane = (await $.ui.panes()).find(p => p.id === PANE)
+  let isPlaced = pane?.isPlaced ?? false
+  if (isWanted && pane === undefined) isPlaced = (await $.ui.open(PANE_OPEN)).isPlaced
+  if (!isWanted && pane !== undefined) await $.ui.close({ id: PANE })
+  // A pane opened unasked waits undrawn below 144 columns, so a narrow
+  // terminal would hide the answers without a sign. The status line says so.
+  await $.ui.status(isWanted && !isPlaced ? `📌 ${b.pins.length} pinned · /answers to show` : undefined)
 }
 
 async function remove($: EngineInterface, gone: readonly string[]): Promise<PinnedBoard> {

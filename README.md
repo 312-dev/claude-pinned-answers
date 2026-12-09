@@ -10,6 +10,7 @@ When you ask a question mid-task, the answer scrolls away as soon as the work go
 
 - It stays hidden while an answer is still the latest message: it is already on screen.
 - It opens when Claude keeps working after answering, so more output lands below the answer, and closes again when no such answer is left.
+- In a terminal under 144 columns Claude Code keeps an unasked pane hidden, so the status line shows `📌 N pinned · /answers to show` instead. `/answers` opens it at any width.
 - Sending a new message acks every answer pinned before it, so the pane closes and only answers from the new turn can bring it back. Only your own messages do this (typed, or sent through Remote Control): a turn started by another Claude session's message or a background task's notification leaves the answers open.
 - The newest answer with output below it starts expanded; the rest are collapsed to their header.
 - Closing the pane yourself also acks every answer on it. `/answers` opens it at any time.
