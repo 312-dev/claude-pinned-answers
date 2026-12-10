@@ -4,6 +4,9 @@
 // Claude pins an item with the pin_item tool (kind, topic, question, full
 // markdown body, optional PNG shown as a thumbnail that opens on click) and
 // clears one with clear_items, or by naming it in a later pin's `supersedes`.
+// Each pin is labelled per chat, D1, D2... for decisions and A1, A2... for
+// answers. Typing `#` in the prompt box lists the open items, and a `#D2` in a
+// sent prompt gets a note naming the item, so the reply targets it.
 // The user acks a card in the pane (click, or ctrl+x tab then `x`) or with
 // /ack, and closing the pane acks every card. A new prompt acks nothing by
 // itself: Claude clears the items that prompt dealt with, and the rest stay
@@ -18,7 +21,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { PinKind, PinnedBoard, PinnedImage } from '../types'
-import { addPin, closeByPerson, endTurn, isBehind, isPaneWanted, kindOf, ordered, removePins, startStep, startTurn } from './board'
+import { addPin, closeByPerson, endTurn, isBehind, isNamed, isPaneWanted, kindOf, labelOf, labelled, ordered, removePins, startStep, startTurn } from './board'
 
 const PANE = 'pinned-answers'
 // Transparent: no fill under the cards, which carry their own borders.
@@ -50,16 +53,18 @@ const PIN_DESCRIPTION = [
   'Pass it restated in full: a few sentences of markdown, self-contained, readable without the chat around it',
   '(for a decision: the options and your recommendation).',
   'Skip it for chit-chat, confirmations and progress reports on a task.',
+  'Each pin gets a label, D1, D2... for decisions and A1, A2... for answers, which the user may reply by',
+  '("#D2 yes"); a prompt that names one carries a note saying which item it is.',
   'When this replaces an earlier pin (a correction, or the same question answered again),',
-  'list the earlier ids in `supersedes` and they clear. Returns the ids of the items still open.',
+  'list the earlier labels in `supersedes` and they clear. Returns the labels of the items still open.',
 ].join(' ')
 
 const CLEAR_DESCRIPTION = [
-  'Clear pinned items by id. When the user sends a message, first clear every open item that message dealt with',
+  'Clear pinned items by label (D2, A1) or id. When the user sends a message, first clear every open item that message dealt with',
   "(answered the decision, followed up on the answer, said it is done): reason 'acked'.",
   "Clear one that later work makes wrong or moot with reason 'superseded'.",
   'A message of theirs about something else clears nothing: leave those items open, so the pane shows them.',
-  'Returns the ids of the items still open.',
+  'Returns the labels of the items still open.',
 ].join(' ')
 
 
@@ -107,7 +112,20 @@ function hhmm(at: number): string {
 
 function summary(b: PinnedBoard): string {
   if (b.pins.length === 0) return 'Nothing is pinned.'
-  return 'Open: ' + ordered(b).map(p => `${p.id} (${kindOf(p)}: ${p.topic})`).join(', ')
+  return 'Open: ' + ordered(b).map(p => `${labelOf(p)} (${kindOf(p)}: ${p.topic})`).join(', ')
+}
+
+// `#D2`, `#a1`: a reference to an open item in a prompt.
+const REF = /#([DA]\d+)\b/gi
+
+// The note added under a prompt that names open items, so the model reads
+// exactly which items the person meant.
+function refNote(b: PinnedBoard, text: string): string | null {
+  const named = [...text.matchAll(REF)].map(m => m[1] ?? '')
+  const pins = b.pins.filter(p => named.some(ref => isNamed(p, ref)))
+  if (pins.length === 0) return null
+  const lines = pins.map(p => `- #${labelOf(p)} (${kindOf(p)}, "${p.topic}"): ${p.question || p.answer.slice(0, 200)}`)
+  return ['[pinned items this message names]', ...lines].join('\n')
 }
 
 function kind(value: unknown): PinKind | null {
@@ -162,7 +180,7 @@ async function pin($: EngineInterface, input: PinInput) {
   const gone = ids(input.supersedes)
   const added = { kind: k, topic, question: text(input.question), answer, at: Date.now(), ...(image === null ? {} : { image }) }
   const b = await update($, board, b => addPin(b, added, gone), { lasts: 'transcript' })
-  const id = b.pins.at(-1)?.id ?? ''
+  const id = labelOf(b.pins.at(-1) ?? { id: '' } as never)
   await update($, expanded, () => null)
   await sync($)
   return { result: `Pinned as ${id}. ${summary(b)}` }
@@ -196,7 +214,7 @@ export const register: Register = on => {
             description: 'The full answer, or the options and your recommendation; markdown, a few sentences, self-contained.',
           },
           image: { type: 'string', description: 'Optional absolute path to a PNG that goes with it (a chart, a screenshot); shown as a thumbnail.' },
-          supersedes: { type: 'array', items: { type: 'string' }, description: 'Ids of earlier pins this one replaces.' },
+          supersedes: { type: 'array', items: { type: 'string' }, description: 'Labels (or ids) of earlier pins this one replaces.' },
         },
         required: ['kind', 'topic', 'question', 'body'],
         additionalProperties: false,
@@ -221,9 +239,10 @@ export const register: Register = on => {
     await $.command.register({ name: 'attention', description: 'Show the Needs attention pane' })
     await $.command.register({
       name: 'ack',
-      description: 'Acknowledge the expanded pinned item (or: /ack all, /ack <id>)',
+      description: 'Acknowledge the expanded pinned item (or: /ack all, /ack D2)',
       argumentHint: '[all | id]',
     })
+    await update($, board, labelled, { lasts: 'transcript' })
     await sync($)
     return next(e)
   })
@@ -238,13 +257,27 @@ export const register: Register = on => {
   // clears the items that prompt dealt with (see board.ts). Turns that other senders start,
   // such as another session's message or a background task's notification,
   // hold nothing: no item can have been answered by them.
+  // A `#D2` in the prompt names an open item: a note under the prompt spells
+  // out which, so the reply cannot attach it to the wrong one.
   on('prompt.submit', async ($, e, next) => {
-    if (PERSON_ORIGINS.has(e.origin.kind)) {
-      await update($, board, startTurn, { lasts: 'transcript' })
-      await update($, expanded, () => null)
-      await sync($)
-    }
-    return next(e)
+    if (!PERSON_ORIGINS.has(e.origin.kind)) return next(e)
+    await update($, board, startTurn, { lasts: 'transcript' })
+    await update($, expanded, () => null)
+    await sync($)
+    if (e.command !== undefined) return next(e)
+    const note = refNote(await read($, board), e.text)
+    return next(note === null ? e : { ...e, text: `${e.text}\n\n${note}` })
+  })
+
+  // `#` in the prompt box lists the open items, decisions first; taking one
+  // writes `#D2`.
+  on('prompt.autocomplete', { token: /^#/ }, async ($, e, next) => {
+    const mine = await next(e)
+    const q = e.token.slice(1).toUpperCase()
+    const rows = ordered(await read($, board))
+      .filter(p => q === '' || labelOf(p).toUpperCase().startsWith(q) || p.topic.toUpperCase().includes(q))
+      .map(p => ({ text: `#${labelOf(p)}`, label: `#${labelOf(p)} ${p.topic}`, description: p.question }))
+    return { suggestions: [...mine.suggestions, ...rows] }
   })
 
   // Each main-loop model request adds output below the items pinned before
@@ -302,11 +335,11 @@ export const register: Register = on => {
     const b = await read($, board)
     const arg = e.args.trim()
     const target = arg === 'all' ? b.pins.map(p => p.id) : arg !== '' ? [arg] : [(await read($, expanded)) ?? defaultCard(b)]
-    const gone = target.filter((id): id is string => id !== null && b.pins.some(p => p.id === id))
+    const gone = b.pins.filter(p => target.some(ref => ref !== null && isNamed(p, ref))).map(p => p.id)
     if (gone.length === 0) return { text: 'Nothing to ack.' }
     const left = await remove($, gone)
     await update($, expanded, () => null)
-    return { text: `Acked ${gone.join(', ')}. ${summary(left)}` }
+    return { text: `Acked ${b.pins.filter(p => gone.includes(p.id)).map(labelOf).join(', ')}. ${summary(left)}` }
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
@@ -362,7 +395,7 @@ export const register: Register = on => {
         <Box key={`h:${p.id}`} flexDirection="row" justifyContent="space-between">
           <Button key={`hdr:${p.id}`} plain onPress={toggle(p.id)}>
             <Text>
-              <Text bold color={isDecision ? ORANGE : TEAL}>{isDecision ? 'DECISION' : 'ANSWER'}</Text>
+              <Text bold color={isDecision ? ORANGE : TEAL}>{`${labelOf(p)} ${isDecision ? 'DECISION' : 'ANSWER'}`}</Text>
               <Text color={isDecision ? ORANGE : TEAL}>{` ${p.topic}`}</Text>
             </Text>
           </Button>

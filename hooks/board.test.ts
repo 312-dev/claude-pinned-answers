@@ -5,7 +5,7 @@
 
 import { expect, test } from 'claude-code/testing'
 
-import { addPin, closeByPerson, endTurn, isPaneWanted, ordered, removePins, startStep, startTurn } from './board'
+import { addPin, closeByPerson, endTurn, isPaneWanted, labelled, ordered, removePins, startStep, startTurn } from './board'
 import type { PinKind, PinnedBoard } from '../types'
 
 const EMPTY: PinnedBoard = { pins: [], step: 0, seq: 0 }
@@ -44,7 +44,7 @@ test('a prompt holds the pane for two steps, then shows what was not cleared', (
 
   s = startTurn(s)
   s = startStep(s) // Claude clears what the prompt dealt with
-  s = removePins(s, ['a1'])
+  s = removePins(s, ['A1'])
   expect(isPaneWanted(s)).toBe(false)
   s = startStep(s)
   expect(isPaneWanted(s)).toBe(true)
@@ -56,7 +56,7 @@ test('an item the prompt answered never shows once cleared', () => {
   s = addPin(s, pin('answered'), [])
   s = endTurn(startStep(s))
   s = startStep(startTurn(s))
-  s = removePins(s, ['a1'])
+  s = removePins(s, ['A1'])
   s = endTurn(startStep(s))
   expect(isPaneWanted(s)).toBe(false)
 })
@@ -95,4 +95,23 @@ test('a prompt does not hide a pane that is already open', () => {
   s = startTurn(s) // the person writes while the pane is up
   expect(isPaneWanted(s, true)).toBe(true) // stays up
   expect(isPaneWanted(s, false)).toBe(false) // a closed pane still waits for the hold
+})
+
+test('decisions and answers are labelled D1, D2 and A1 apiece; refs match either case', () => {
+  let s = addPin(EMPTY, pin('first answer'), [])
+  s = addPin(s, pin('first decision', 'decision'), [])
+  s = addPin(s, pin('second decision', 'decision'), [])
+  expect(s.pins.map(p => p.label)).toEqual(['A1', 'D1', 'D2'])
+  s = removePins(s, ['d1'])
+  expect(s.pins.map(p => p.label)).toEqual(['A1', 'D2'])
+  s = addPin(s, pin('third decision', 'decision'), ['D2'])
+  expect(s.pins.map(p => p.label)).toEqual(['A1', 'D3']) // numbers are never reused
+})
+
+test('pins stored before labels get one, and keep answering to their old id', () => {
+  const old: PinnedBoard = { pins: [{ id: 'a9', kind: 'decision', topic: 'old', question: '', answer: 'x', at: 0, step: 0 }], step: 0, seq: 9 }
+  const s = labelled(old)
+  expect(s.pins.map(p => p.label)).toEqual(['D1'])
+  expect(removePins(s, ['a9']).pins).toEqual([])
+  expect(addPin(s, pin('next', 'decision'), []).pins.map(p => p.label)).toEqual(['D1', 'D2'])
 })

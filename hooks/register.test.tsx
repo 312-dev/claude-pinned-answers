@@ -49,7 +49,9 @@ test('the pane follows the visibility rule, supersede and ack', async ($, on) =>
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('turn.start', () => ({ turnId: `t${++turns}` }))
   const seen: string[] = []
-  on('prompt.submit', (_, e) => (seen.push(e.origin.kind), { value: undefined, text: e.text }))
+  const texts: string[] = []
+  on('prompt.submit', (_, e) => (seen.push(e.origin.kind), texts.push(e.text), { value: undefined, text: e.text }))
+  on('prompt.autocomplete', () => ({ suggestions: [] }))
   on('turn.step', stepStub)
   on('turn.complete', () => ({ text: '' }))
 
@@ -69,14 +71,14 @@ test('the pane follows the visibility rule, supersede and ack', async ($, on) =>
   await step()
   expect(open.has('pinned-answers')).toBe(true) // more output below it: shown
 
-  await $.tool.call({ tool: PIN, kind: 'answer', topic: 'second', question: 'q2?', body: 'two', supersedes: ['a1'] })
-  expect(open.has('pinned-answers')).toBe(false) // a1 superseded, a2 is latest: hidden
+  await $.tool.call({ tool: PIN, kind: 'answer', topic: 'second', question: 'q2?', body: 'two', supersedes: ['A1'] })
+  expect(open.has('pinned-answers')).toBe(false) // A1 superseded, A2 is latest: hidden
 
   await step()
   await step()
   expect(open.has('pinned-answers')).toBe(true)
 
-  // Another session's message starts a turn of its own: a2 stays open.
+  // Another session's message starts a turn of its own: A2 stays open.
   await $.prompt.submit({ text: 'from a peer', origin: { kind: 'peer' } } as never)
   await turn()
   await step()
@@ -86,21 +88,33 @@ test('the pane follows the visibility rule, supersede and ack', async ($, on) =>
   await $.prompt.submit({ text: 'q', origin: { kind: 'composer' } } as never)
   await turn()
   expect(open.has('pinned-answers')).toBe(true)
-  expect(seen).toEqual(['peer', 'composer'])
+  expect(seen.slice(0, 2)).toEqual(['peer', 'composer'])
   await step()
   await $.tool.call({ tool: PIN, kind: 'decision', topic: 'third', question: 'q3?', body: 'three' })
   await $.turn.complete({ turnId: `t${turns}`, answer: '', durationMs: 0, isAborted: false, reason: 'answer' })
-  expect(open.has('pinned-answers')).toBe(true) // a2 was left alone: still shown
+  expect(open.has('pinned-answers')).toBe(true) // A2 was left alone: still shown
   await step()
   await step()
 
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect((await ui.find({ type: 'Text', text: /NEEDS ATTENTION/ }))?.text).toBe('📌 NEEDS ATTENTION · 2 open')
-  await ui.press({ key: 'ack:a3' }) // the decision draws first and starts expanded
-  expect(open.has('pinned-answers')).toBe(true) // a2 still open
+  // `#` lists the open items, decisions first; a sent `#d1` gets a note naming it.
+  const typed = await $.prompt.autocomplete({ text: '#', cursor: 1, token: '#', start: 0 })
+  expect(typed.suggestions.map(r => r.text)).toEqual(['#D1', '#A2'])
+  const narrowed = await $.prompt.autocomplete({ text: 'ok #thi', cursor: 7, token: '#thi', start: 3 })
+  expect(narrowed.suggestions.map(r => r.text)).toEqual(['#D1'])
+  await $.prompt.submit({ text: '#d1 yes', origin: { kind: 'composer' } } as never)
+  expect(texts.at(-1)).toContain('- #D1 (decision, "third"): q3?')
+  await $.prompt.submit({ text: 'no refs here', origin: { kind: 'composer' } } as never)
+  expect(texts.at(-1)).toBe('no refs here')
+  await step()
+  await step()
+
+  await ui.press({ key: 'ack:D1' }) // the decision draws first and starts expanded
+  expect(open.has('pinned-answers')).toBe(true) // A2 still open
   await ui.unmount()
 
-  await $.tool.call({ tool: CLEAR, ids: ['a2'], reason: 'acked' })
+  await $.tool.call({ tool: CLEAR, ids: ['A2'], reason: 'acked' })
   expect(open.size).toBe(0)
 })
 
@@ -161,6 +175,6 @@ test('a pane with no room to show leaves a status-line hint', async ($, on) => {
   for (const index of [0, 1]) for await (const _ of $.turn.step({ turnId: 't1', index, model: 'm', messageCount: 0 })) void _
   expect(statuses.at(-1)).toBe('📌 1 need attention · /attention to show')
 
-  await $.tool.call({ tool: CLEAR, ids: ['a1'], reason: 'acked' })
+  await $.tool.call({ tool: CLEAR, ids: ['A1'], reason: 'acked' })
   expect(statuses.at(-1)).toBe(undefined)
 })

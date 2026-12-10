@@ -6,8 +6,10 @@ export type PinKind = 'answer' | 'decision'
 
 /** One item Claude pinned for the user. */
 export type PinnedAnswer = {
-  /** Short id Claude names it by when it supersedes or clears it (`a3`). */
+  /** Short id Claude names it by when it supersedes or clears it: its label, or `a3` on pins stored before labels. */
   id: string
+  /** What the pane and the user call it: `D` and a number for a decision, `A` and a number for an answer, counted per chat. */
+  label?: string
   /** Answer or decision; absent on pins stored before kinds existed, which are answers. */
   kind?: PinKind
   /** A few words naming what it is about, drawn on the card header. */
@@ -35,8 +37,11 @@ export type PinnedBoard = {
   step: number
   /** The pane stays hidden until `step` reaches this; set by the person's prompt, released when the turn ends. */
   hold?: number
-  /** The last id number handed out. */
+  /** The last `a` id number handed out, before labels existed. */
   seq: number
+  /** The last decision and answer label numbers handed out. */
+  dseq?: number
+  aseq?: number
 }
 
 declare module 'claude-code' {

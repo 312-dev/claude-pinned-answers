@@ -22,15 +22,43 @@ export function kindOf(p: PinnedAnswer): PinKind {
   return p.kind ?? 'answer'
 }
 
-/** Adds an item in the current step, dropping the ids it supersedes. */
-export function addPin(b: PinnedBoard, pin: Omit<PinnedAnswer, 'id' | 'step'>, supersedes: readonly string[]): PinnedBoard {
-  const added: PinnedAnswer = { ...pin, id: `a${b.seq + 1}`, step: b.step }
-  return { ...b, seq: b.seq + 1, pins: [...b.pins.filter(p => !supersedes.includes(p.id)), added] }
+/** The name an item goes by: its label, or its id on a pin stored before labels. */
+export function labelOf(p: PinnedAnswer): string {
+  return p.label ?? p.id
 }
 
-/** Drops items by id (acked, resolved or superseded). */
-export function removePins(b: PinnedBoard, ids: readonly string[]): PinnedBoard {
-  return { ...b, pins: b.pins.filter(p => !ids.includes(p.id)) }
+/** True when `ref` names this item, by id or by label (case ignored). */
+export function isNamed(p: PinnedAnswer, ref: string): boolean {
+  return p.id === ref || labelOf(p).toUpperCase() === ref.trim().toUpperCase()
+}
+
+/** Gives every unlabelled pin the next D or A label, oldest first; a no-op once all have one. */
+export function labelled(b: PinnedBoard): PinnedBoard {
+  if (b.pins.every(p => p.label !== undefined)) return b
+  let dseq = b.dseq ?? 0
+  let aseq = b.aseq ?? 0
+  const pins = b.pins.map(p => {
+    if (p.label !== undefined) return p
+    return { ...p, label: kindOf(p) === 'decision' ? `D${++dseq}` : `A${++aseq}` }
+  })
+  return { ...b, pins, dseq, aseq }
+}
+
+/** Adds an item in the current step under the next D or A label, dropping the items it supersedes. */
+export function addPin(b: PinnedBoard, pin: Omit<PinnedAnswer, 'id' | 'step' | 'label'>, supersedes: readonly string[]): PinnedBoard {
+  const base = labelled(b)
+  const isDecision = (pin.kind ?? 'answer') === 'decision'
+  const dseq = (base.dseq ?? 0) + (isDecision ? 1 : 0)
+  const aseq = (base.aseq ?? 0) + (isDecision ? 0 : 1)
+  const label = isDecision ? `D${dseq}` : `A${aseq}`
+  const added: PinnedAnswer = { ...pin, id: label, label, step: base.step }
+  const kept = base.pins.filter(p => !supersedes.some(ref => isNamed(p, ref)))
+  return { ...base, dseq, aseq, pins: [...kept, added] }
+}
+
+/** Drops items by id or label (acked, resolved or superseded). */
+export function removePins(b: PinnedBoard, refs: readonly string[]): PinnedBoard {
+  return { ...b, pins: b.pins.filter(p => !refs.some(ref => isNamed(p, ref))) }
 }
 
 /** The person sent a prompt: hold the pane back while Claude clears what it dealt with. */

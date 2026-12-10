@@ -11,6 +11,7 @@ When you ask a question mid-task, the answer scrolls away as soon as the work go
 - It stays hidden while an item is still the latest message: it is already on screen.
 - It opens once more output lands below an item (Claude kept working, or you moved on to something else), and closes again when no such item is left.
 - In a terminal under 144 columns Claude Code keeps an unasked pane hidden, so the status line shows `📌 N need attention · /attention to show` instead. `/attention` opens it at any width.
+- Each card has a label, counted per chat: D1, D2... for decisions, A1, A2... for answers. Type `#` in the prompt box to pick an open item (`#D2`, filtered by label or topic as you type); when you send, the plugin adds a note under your message naming that item, so Claude cannot attach your reply to the wrong one.
 - Your next message acks nothing by itself. Claude clears the items that message dealt with, and the rest stay. So that an item you just answered does not flash up first, a closed pane waits through Claude's first step (or until its reply ends, if sooner) before opening; a pane already open stays open.
 - Decisions draw above answers. The oldest decision with output below it starts expanded (else the newest such answer); the rest are collapsed to their header.
 - Closing the pane yourself acks every item on it. `/attention` opens it at any time.
@@ -23,7 +24,8 @@ When you ask a question mid-task, the answer scrolls away as soon as the work go
 | Move between cards | `tab` |
 | Expand or collapse a card | `enter` on its header, or click it |
 | Ack the expanded card | `x`, or click `[x] ack` |
-| Ack from the prompt | `/ack` (expanded card), `/ack a3`, `/ack all` |
+| Ack from the prompt | `/ack` (expanded card), `/ack D2`, `/ack all` |
+| Answer a specific item | `#` in the prompt box, pick it, write your reply |
 | Open a card's image full size | click the thumbnail, or `enter` on it |
 | Show the pane | `/attention` |
 
@@ -34,7 +36,7 @@ You can also just say in chat that you have taken something in; Claude clears it
 The plugin gives Claude two tools:
 
 - `pin_item` with `kind` (`answer` or `decision`), `topic`, `question`, `body` (markdown), an optional `image` (absolute path to a PNG, such as a chart or screenshot) and an optional `supersedes` list of earlier ids. Claude calls it in the same reply that answers your question or asks you to decide, including when that reply ends its turn.
-- `clear_items` with `ids` and a `reason` (`acked` or `superseded`). When you send a message, Claude first clears the items it dealt with.
+- `clear_items` with `ids` (labels such as `D2`, or older `a3` ids) and a `reason` (`acked` or `superseded`). When you send a message, Claude first clears the items it dealt with.
 
 Both answer without a permission prompt, since they only change the plugin's own state.
 
