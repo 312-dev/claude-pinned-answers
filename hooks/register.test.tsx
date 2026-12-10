@@ -1,7 +1,6 @@
 // Tests for pinned-answers: the visibility rule (hidden while an item is
 // still the latest message, shown once a later model request adds output
-// below it), the person's prompt acking nothing but holding the pane back
-// until the turn ends, clearing by supersede and by clear_items, and acking
+// below it), the person's prompt acking nothing and leaving an open pane up, clearing by supersede and by clear_items, and acking
 // from the pane.
 
 import { expect, test } from 'claude-code/testing'
@@ -83,17 +82,15 @@ test('the pane follows the visibility rule, supersede and ack', async ($, on) =>
   await step()
   expect(open.has('pinned-answers')).toBe(true)
 
-  // The person's prompt acks nothing: it holds the pane back while Claude
-  // clears what the prompt dealt with, and the turn's end releases it.
+  // The person's prompt acks nothing, and the pane that is up stays up.
   await $.prompt.submit({ text: 'q', origin: { kind: 'composer' } } as never)
   await turn()
-  expect(open.has('pinned-answers')).toBe(false) // held
+  expect(open.has('pinned-answers')).toBe(true)
   expect(seen).toEqual(['peer', 'composer'])
   await step()
   await $.tool.call({ tool: PIN, kind: 'decision', topic: 'third', question: 'q3?', body: 'three' })
-  expect(open.has('pinned-answers')).toBe(false) // still held
   await $.turn.complete({ turnId: `t${turns}`, answer: '', durationMs: 0, isAborted: false, reason: 'answer' })
-  expect(open.has('pinned-answers')).toBe(true) // a2 was left alone: shown
+  expect(open.has('pinned-answers')).toBe(true) // a2 was left alone: still shown
   await step()
   await step()
 

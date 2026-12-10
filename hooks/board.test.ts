@@ -85,3 +85,14 @@ test('decisions draw before answers; pins without a kind are answers', () => {
   s = { ...s, pins: [...s.pins, { id: 'a9', topic: 'stored before kinds', question: '', answer: 'x', at: 0, step: 0 }] }
   expect(ordered(s).map(p => p.topic)).toEqual(['a decision', 'old answer', 'stored before kinds'])
 })
+
+test('a prompt does not hide a pane that is already open', () => {
+  let s = startStep(startTurn(EMPTY))
+  s = addPin(s, pin('open decision', 'decision'), [])
+  s = startStep(startStep(s))
+  expect(isPaneWanted(s, false)).toBe(true) // shown
+
+  s = startTurn(s) // the person writes while the pane is up
+  expect(isPaneWanted(s, true)).toBe(true) // stays up
+  expect(isPaneWanted(s, false)).toBe(false) // a closed pane still waits for the hold
+})

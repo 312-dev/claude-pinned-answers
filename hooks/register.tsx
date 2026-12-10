@@ -131,11 +131,11 @@ async function openCard($: EngineInterface): Promise<string | null> {
 }
 
 // Opens or closes the pane to match the board: shown while any open item has
-// later output below it and no prompt is holding it back (see board.ts).
+// later output below it; a prompt's hold delays only an opening (see board.ts).
 async function sync($: EngineInterface): Promise<void> {
   const b = await read($, board)
-  const isWanted = isPaneWanted(b)
   const pane = (await $.ui.panes()).find(p => p.id === PANE)
+  const isWanted = isPaneWanted(b, pane !== undefined)
   let isPlaced = pane?.isPlaced ?? false
   if (isWanted && pane === undefined) isPlaced = (await $.ui.open(PANE_OPEN)).isPlaced
   if (!isWanted && pane !== undefined) await $.ui.close({ id: PANE })
@@ -234,8 +234,8 @@ export const register: Register = on => {
   on('tool.call', { tool: CLEAR_TOOL }, async ($, e) => clear($, e as unknown as ClearInput))
 
   // A prompt the person sent (Enter at the prompt, or through Remote Control)
-  // acks nothing itself; it holds the pane back while Claude clears the items
-  // that prompt dealt with (see board.ts). Turns that other senders start,
+  // acks nothing itself; it keeps a closed pane from opening while Claude
+  // clears the items that prompt dealt with (see board.ts). Turns that other senders start,
   // such as another session's message or a background task's notification,
   // hold nothing: no item can have been answered by them.
   on('prompt.submit', async ($, e, next) => {

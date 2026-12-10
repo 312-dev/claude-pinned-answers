@@ -11,8 +11,9 @@
 // A prompt from the person acks nothing by itself: an item stays open until
 // Claude clears it (the prompt dealt with it) or the person acks it in the
 // pane. So that an item the prompt answered does not flash into the pane
-// before Claude has cleared it, the prompt holds the pane back for two steps,
-// or until the turn ends, whichever comes first.
+// before Claude has cleared it, the prompt keeps a closed pane from opening
+// for two steps, or until the turn ends, whichever comes first. A pane that is
+// already open stays open.
 
 import type { PinKind, PinnedAnswer, PinnedBoard } from '../types'
 
@@ -57,9 +58,12 @@ export function isBehind(b: PinnedBoard, p: PinnedAnswer): boolean {
   return b.step - p.step >= 2
 }
 
-/** The pane shows while some open item is behind later output and no prompt is holding it back. */
-export function isPaneWanted(b: PinnedBoard): boolean {
-  return b.step >= (b.hold ?? 0) && b.pins.some(p => isBehind(b, p))
+/**
+ * The pane shows while some open item is behind later output. A prompt's hold
+ * only keeps a closed pane from opening; a pane already up stays up.
+ */
+export function isPaneWanted(b: PinnedBoard, isOpen = false): boolean {
+  return (isOpen || b.step >= (b.hold ?? 0)) && b.pins.some(p => isBehind(b, p))
 }
 
 /** Pins in the order the pane draws them: decisions first, then answers, each oldest first. */

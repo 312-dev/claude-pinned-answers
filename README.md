@@ -11,7 +11,7 @@ When you ask a question mid-task, the answer scrolls away as soon as the work go
 - It stays hidden while an item is still the latest message: it is already on screen.
 - It opens once more output lands below an item (Claude kept working, or you moved on to something else), and closes again when no such item is left.
 - In a terminal under 144 columns Claude Code keeps an unasked pane hidden, so the status line shows `📌 N need attention · /attention to show` instead. `/attention` opens it at any width.
-- Your next message acks nothing by itself. Claude clears the items that message dealt with, and the rest stay. So that an item you just answered does not flash up first, your message holds the pane back for Claude's first step, or until its reply ends if that comes sooner.
+- Your next message acks nothing by itself. Claude clears the items that message dealt with, and the rest stay. So that an item you just answered does not flash up first, a closed pane waits through Claude's first step (or until its reply ends, if sooner) before opening; a pane already open stays open.
 - Decisions draw above answers. The oldest decision with output below it starts expanded (else the newest such answer); the rest are collapsed to their header.
 - Closing the pane yourself acks every item on it. `/attention` opens it at any time.
 
