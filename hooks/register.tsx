@@ -80,6 +80,9 @@ const MAX_IMAGE_ROWS = 20
 // Bytes up to this size travel with the drawing, which works inside tmux too;
 // a larger file is named instead, for the terminal to read itself.
 const MAX_INLINE_BYTES = 2 * 1024 * 1024
+// The engine refuses an inline PNG with a side past this many pixels, and with
+// it the whole pane's tree; a larger picture is named for the terminal too.
+const MAX_INLINE_SIDE = 4096
 
 // Reads a PNG's pixel size from its IHDR chunk; null for anything else.
 async function readPng($: EngineInterface, path: string): Promise<PinnedImage | null> {
@@ -419,8 +422,9 @@ export const register: Register = on => {
       columns = Math.min(255, columns)
       const stat = await $.fs.stat(img.path).catch(() => null)
       if (stat === null) return <Text dimColor>{`🖼 ${basename(img.path)} (missing)`}</Text>
+      const isInline = stat.size <= MAX_INLINE_BYTES && img.width <= MAX_INLINE_SIDE && img.height <= MAX_INLINE_SIDE
       const source =
-        stat.size <= MAX_INLINE_BYTES
+        isInline
           ? { png: (await $.fs.read(img.path, { as: 'bytes' })).base64 }
           : { file: img.path, format: 'png' as const }
       const open = async () => {
