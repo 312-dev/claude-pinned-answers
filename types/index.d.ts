@@ -39,6 +39,8 @@ export type PinnedBoard = {
   hold?: number
   /** False from the person's prompt until the turn ends; an open decision shows while the chat is idle. Absent on boards stored before it, read as idle. */
   isIdle?: boolean
+  /** Why Claude highlighted this chat in the cmux sidebar, a few words; absent when it is not highlighted. Cleared by the person's next prompt. */
+  highlight?: string
   /** The last `a` id number handed out, before labels existed. */
   seq: number
   /** The last decision and answer label numbers handed out. */

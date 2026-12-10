@@ -16,6 +16,9 @@
 // before Claude has cleared it, the prompt keeps a closed pane from opening
 // for two steps, or until the turn ends, whichever comes first. A pane that is
 // already open stays open.
+//
+// Claude can also highlight the chat itself in the cmux sidebar, with a few
+// words saying why; the highlight lasts until the person's next prompt here.
 
 import type { PinKind, PinnedAnswer, PinnedBoard } from '../types'
 
@@ -63,9 +66,19 @@ export function removePins(b: PinnedBoard, refs: readonly string[]): PinnedBoard
   return { ...b, pins: b.pins.filter(p => !refs.some(ref => isNamed(p, ref))) }
 }
 
-/** The person sent a prompt: hold the pane back while Claude clears what it dealt with. */
+/**
+ * The person sent a prompt: hold the pane back while Claude clears what it
+ * dealt with. The chat's sidebar highlight goes too: they are here.
+ */
 export function startTurn(b: PinnedBoard): PinnedBoard {
-  return { ...b, hold: b.step + 2, isIdle: false }
+  const { highlight: _, ...rest } = b
+  return { ...rest, hold: b.step + 2, isIdle: false }
+}
+
+/** Highlights the chat's sidebar row with a short reason; an empty reason removes it. */
+export function setHighlight(b: PinnedBoard, reason: string): PinnedBoard {
+  const { highlight: _, ...rest } = b
+  return reason === '' ? rest : { ...rest, highlight: reason }
 }
 
 /**

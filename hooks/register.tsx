@@ -16,7 +16,9 @@
 // more output below it than its own reply, or once the turn has ended with a
 // decision open (where the terminal is too narrow to place it, the status line
 // points to /attention instead): an answer that is still the latest message is
-// already readable in the chat. The board is
+// already readable in the chat. Claude can also highlight the chat's cmux
+// sidebar row with a few words saying why, through highlight_chat or a pin's
+// `highlight`; the person's next prompt here removes it. The board is
 // kept with the conversation (`lasts: "transcript"`), so it comes back on
 // --resume and starts empty after /clear.
 
@@ -24,7 +26,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { PinKind, PinnedBoard, PinnedImage } from '../types'
-import { addPin, closeByPerson, endTurn, isBehind, isNamed, isPaneWanted, kindOf, labelOf, labelled, ordered, removePins, startStep, startTurn } from './board'
+import { addPin, closeByPerson, endTurn, isBehind, isNamed, isPaneWanted, kindOf, labelOf, labelled, ordered, removePins, setHighlight, startStep, startTurn } from './board'
 
 const PANE = 'pinned-answers'
 // Transparent: no fill under the cards, which carry their own borders.
@@ -34,6 +36,7 @@ const PIN_TOOL = 'mcp__pinned-answers__pin_item'
 // through the Remote Control bridge from a phone or the web.
 const PERSON_ORIGINS: ReadonlySet<string> = new Set(['composer', 'bridge'])
 const CLEAR_TOOL = 'mcp__pinned-answers__clear_items'
+const HIGHLIGHT_TOOL = 'mcp__pinned-answers__highlight_chat'
 const TEAL = '#3AA99F'
 const ORANGE = '#DA702C'
 const BLUE = '#4385BE'
@@ -59,7 +62,17 @@ const PIN_DESCRIPTION = [
   'Each pin gets a label, D1, D2... for decisions and A1, A2... for answers, which the user may reply by',
   '("#D2 yes"); a prompt that names one carries a note saying which item it is.',
   'When this replaces an earlier pin (a correction, or the same question answered again),',
-  'list the earlier labels in `supersedes` and they clear. Returns the labels of the items still open.',
+  'list the earlier labels in `supersedes` and they clear.',
+  'To also highlight this chat in the sidebar, pass `highlight` with a few words saying why (see highlight_chat).',
+  'Returns the labels of the items still open.',
+].join(' ')
+
+const HIGHLIGHT_DESCRIPTION = [
+  "Highlight this chat in the user's cmux sidebar: its row gets an orange wash and a line with your reason,",
+  'so it stands out among their other chats. Use it when this chat needs them more than an ordinary pin says:',
+  'something is blocked on them, broke, or is ready for them to try. `reason` is a few words ("build is ready to test").',
+  "It lasts until the user's next message in this chat; an empty reason removes it sooner.",
+  'pin_item takes the same `highlight` when the highlight goes with a pin.',
 ].join(' ')
 
 const CLEAR_DESCRIPTION = [
@@ -71,7 +84,7 @@ const CLEAR_DESCRIPTION = [
 ].join(' ')
 
 
-type PinInput = { kind?: unknown; topic?: unknown; question?: unknown; body?: unknown; image?: unknown; supersedes?: unknown }
+type PinInput = { kind?: unknown; topic?: unknown; question?: unknown; body?: unknown; image?: unknown; supersedes?: unknown; highlight?: unknown }
 
 // A cell is about twice as tall as it is wide, so a picture W px wide and H px
 // tall fills `columns` cells across and columns * H / W * CELL_ASPECT rows down.
@@ -101,6 +114,7 @@ function basename(path: string): string {
   return path.slice(path.lastIndexOf('/') + 1)
 }
 type ClearInput = { ids?: unknown; reason?: unknown }
+type HighlightInput = { reason?: unknown }
 
 function text(value: unknown): string {
   return typeof value === 'string' ? value.trim() : ''
@@ -171,19 +185,21 @@ async function openCard($: EngineInterface): Promise<string | null> {
   return b.pins.some(p => p.id === chosen) ? chosen : defaultCard(b)
 }
 
-// The open-decision count last handed to cmux-sidebar-decisions; a reload
-// starts it over, so the count is written again at the next sync.
-let publishedDecisions: number | null = null
+// The decision count and highlight last handed to cmux-sidebar-decisions; a
+// reload starts it over, so both are written again at the next sync.
+let published: string | null = null
 
-// Hands the chat's open-decision count to `cmux-sidebar-decisions` (Grayson's
-// dotfiles), which badges the chat's cmux sidebar row orange. Only on a
-// change; a machine without the script, or a chat outside cmux, does nothing.
-async function publishDecisions($: EngineInterface, b: PinnedBoard): Promise<void> {
-  const n = b.pins.filter(p => kindOf(p) === 'decision').length
-  if (n === publishedDecisions) return
-  publishedDecisions = n
-  const script = 'f="$HOME/.local/bin/cmux-sidebar-decisions"; [ -x "$f" ] && exec "$f" "$1"; exit 0'
-  await $.process.run(['/bin/sh', '-c', script, 'sh', String(n)], { timeoutMs: 15000 }).catch(() => undefined)
+// Hands the chat's open-decision count and highlight reason to
+// `cmux-sidebar-decisions` (Grayson's dotfiles), which badges the chat's cmux
+// sidebar row orange and washes it while highlighted. Only on a change; a
+// machine without the script, or a chat outside cmux, does nothing.
+async function publishSidebar($: EngineInterface, b: PinnedBoard): Promise<void> {
+  const n = String(b.pins.filter(p => kindOf(p) === 'decision').length)
+  const highlight = b.highlight ?? ''
+  if (`${n}\n${highlight}` === published) return
+  published = `${n}\n${highlight}`
+  const script = 'f="$HOME/.local/bin/cmux-sidebar-decisions"; [ -x "$f" ] && exec "$f" "$1" "$2"; exit 0'
+  await $.process.run(['/bin/sh', '-c', script, 'sh', n, highlight], { timeoutMs: 15000 }).catch(() => undefined)
 }
 
 // Opens or closes the pane to match the board: shown while any open item has
@@ -191,7 +207,7 @@ async function publishDecisions($: EngineInterface, b: PinnedBoard): Promise<voi
 // prompt's hold delays only an opening (see board.ts).
 async function sync($: EngineInterface): Promise<void> {
   const b = await read($, board)
-  await publishDecisions($, b)
+  await publishSidebar($, b)
   const pane = (await $.ui.panes()).find(p => p.id === PANE)
   const isWanted = isPaneWanted(b, pane !== undefined)
   let isPlaced = pane?.isPlaced ?? false
@@ -219,7 +235,11 @@ async function pin($: EngineInterface, input: PinInput) {
   if (imagePath !== '' && image === null) return { deny: `pin_item: ${imagePath} is not a readable PNG (give an absolute path).` }
   const gone = ids(input.supersedes)
   const added = { kind: k, topic, question: text(input.question), answer, at: Date.now(), ...(image === null ? {} : { image }) }
-  const b = await update($, board, b => addPin(b, added, gone), { lasts: 'transcript' })
+  const reason = text(input.highlight)
+  const b = await update($, board, b => {
+    const pinned = addPin(b, added, gone)
+    return reason === '' ? pinned : setHighlight(pinned, reason)
+  }, { lasts: 'transcript' })
   const id = labelOf(b.pins.at(-1) ?? { id: '' } as never)
   await update($, expanded, () => null)
   await sync($)
@@ -229,6 +249,13 @@ async function pin($: EngineInterface, input: PinInput) {
 async function clear($: EngineInterface, input: ClearInput) {
   const b = await remove($, ids(input.ids))
   return { result: `Cleared. ${summary(b)}` }
+}
+
+async function highlight($: EngineInterface, input: HighlightInput) {
+  const reason = text(input.reason)
+  await update($, board, b => setHighlight(b, reason), { lasts: 'transcript' })
+  await sync($)
+  return { result: reason === '' ? 'Highlight removed.' : "Highlighted until the user's next message here." }
 }
 
 export const register: Register = on => {
@@ -255,6 +282,7 @@ export const register: Register = on => {
           },
           image: { type: 'string', description: 'Optional absolute path to a PNG that goes with it (a chart, a screenshot); shown as a thumbnail.' },
           supersedes: { type: 'array', items: { type: 'string' }, description: 'Labels (or ids) of earlier pins this one replaces.' },
+          highlight: { type: 'string', description: 'Optional: also highlight this chat in the sidebar; a few words saying why.' },
         },
         required: ['kind', 'topic', 'question', 'body'],
         additionalProperties: false,
@@ -276,6 +304,21 @@ export const register: Register = on => {
         additionalProperties: false,
       },
     })
+    await $.tool.register({
+      name: 'highlight_chat',
+      title: 'Highlight chat',
+      description: HIGHLIGHT_DESCRIPTION,
+      isDeferred: false,
+      isConcurrencySafe: true,
+      inputSchema: {
+        type: 'object',
+        properties: {
+          reason: { type: 'string', description: 'A few words saying why the chat needs the user; empty removes the highlight.' },
+        },
+        required: ['reason'],
+        additionalProperties: false,
+      },
+    })
     await $.command.register({ name: 'attention', description: 'Show the Needs attention pane' })
     await $.command.register({
       name: 'ack',
@@ -288,9 +331,11 @@ export const register: Register = on => {
   })
 
   // Served at tool.call, which answers the call ahead of the permission
-  // prompt: pinning only writes this mod's own state.
+  // prompt: pinning and highlighting write only this mod's own state and the
+  // chat's sidebar note.
   on('tool.call', { tool: PIN_TOOL }, async ($, e) => pin($, e as unknown as PinInput))
   on('tool.call', { tool: CLEAR_TOOL }, async ($, e) => clear($, e as unknown as ClearInput))
+  on('tool.call', { tool: HIGHLIGHT_TOOL }, async ($, e) => highlight($, e as unknown as HighlightInput))
 
   // A prompt the person sent (Enter at the prompt, or through Remote Control)
   // acks nothing itself; it keeps a closed pane from opening while Claude

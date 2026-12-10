@@ -160,8 +160,8 @@ test('an answer with a PNG shows a thumbnail sized from its header', async ($, o
 
   // A press on the thumbnail opens the file with the system's opener.
   await ui.press({ key: 'img:/tmp/chart.png' })
-  // The sidebar badge hears the decision count once (none open here), then the image opens.
-  expect(ran.map(r => (r[0] === '/bin/sh' ? ['badge', r.at(-1)] : r))).toEqual([['badge', '0'], ['open', '/tmp/chart.png']])
+  // The sidebar hears the decision count once (none open here, no highlight), then the image opens.
+  expect(ran.map(r => (r[0] === '/bin/sh' ? ['badge', ...r.slice(-2)] : r))).toEqual([['badge', '0', ''], ['open', '/tmp/chart.png']])
   await ui.unmount()
 })
 
@@ -220,4 +220,36 @@ test('a pane with no room to show leaves a status-line hint', async ($, on) => {
 
   await $.tool.call({ tool: CLEAR, ids: ['A1'], reason: 'acked' })
   expect(statuses.at(-1)).toBe(undefined)
+})
+
+test('highlight_chat and a pin\'s highlight reach the sidebar; the next prompt removes it', async ($, on) => {
+  on('tool.register', (_, e) => ({ value: { tool: `mcp__pinned-answers__${e.name}` } }))
+  on('command.register', (_, e) => ({ value: { command: e.name } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('ui.panes', () => ({ value: [] }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('turn.start', () => ({ turnId: 't' }))
+  on('prompt.submit', (_, e) => ({ value: undefined, text: e.text }))
+  const sent: string[][] = []
+  on('process.run', (_, e) => (sent.push(e.argv.slice(-2)), { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  expect(sent).toEqual([['0', '']])
+
+  // The dedicated call.
+  await $.tool.call({ tool: 'mcp__pinned-answers__highlight_chat', reason: 'build ready to test' })
+  expect(sent.at(-1)).toEqual(['0', 'build ready to test'])
+
+  // The person's prompt removes it.
+  await $.prompt.submit({ text: 'ok', origin: { kind: 'composer' } } as never)
+  expect(sent.at(-1)).toEqual(['0', ''])
+
+  // With a pin: badge and highlight in one write.
+  await $.tool.call({ tool: PIN, kind: 'decision', topic: 'deploy', question: 'Ship it?', body: 'Yes, recommended.', highlight: 'needs a go-ahead' })
+  expect(sent.at(-1)).toEqual(['1', 'needs a go-ahead'])
+
+  // An empty reason removes it; the badge stays.
+  await $.tool.call({ tool: 'mcp__pinned-answers__highlight_chat', reason: '' })
+  expect(sent.at(-1)).toEqual(['1', ''])
+  expect(sent.length).toBe(5)
 })
