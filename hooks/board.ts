@@ -1,29 +1,45 @@
 // The board's rules, apart from the engine: what a pin, a new prompt, a new
-// model request and the user's closing the pane do to the pinned answers,
-// and when the pane shows. register.tsx keeps the board in $.state and calls
-// these.
+// model request, the end of a turn and the user's closing the pane do to the
+// pinned items, and when the pane shows. register.tsx keeps the board in
+// $.state and calls these.
 //
-// Steps count main-loop model requests. pin_answer is a tool call in step S;
+// Steps count main-loop model requests. pin_item is a tool call in step S;
 // the reply text after it arrives in step S+1, which is the latest message.
 // Step S+2 starts only when S+1 ended in another tool call, so by then more
-// output sits below the answer and the pane is worth showing.
+// output sits below the item and the pane is worth showing.
+//
+// A prompt from the person acks nothing by itself: an item stays open until
+// Claude clears it (the prompt dealt with it) or the person acks it in the
+// pane. So that an item the prompt answered does not flash into the pane
+// before Claude has cleared it, the prompt holds the pane back for two steps,
+// or until the turn ends, whichever comes first.
 
-import type { PinnedAnswer, PinnedBoard } from '../types'
+import type { PinKind, PinnedAnswer, PinnedBoard } from '../types'
 
-/** Adds an answer in the current step, dropping the ids it supersedes. */
+/** The kind a pin was made with; pins stored before kinds existed are answers. */
+export function kindOf(p: PinnedAnswer): PinKind {
+  return p.kind ?? 'answer'
+}
+
+/** Adds an item in the current step, dropping the ids it supersedes. */
 export function addPin(b: PinnedBoard, pin: Omit<PinnedAnswer, 'id' | 'step'>, supersedes: readonly string[]): PinnedBoard {
   const added: PinnedAnswer = { ...pin, id: `a${b.seq + 1}`, step: b.step }
   return { ...b, seq: b.seq + 1, pins: [...b.pins.filter(p => !supersedes.includes(p.id)), added] }
 }
 
-/** Drops answers by id (acked or superseded). */
+/** Drops items by id (acked, resolved or superseded). */
 export function removePins(b: PinnedBoard, ids: readonly string[]): PinnedBoard {
   return { ...b, pins: b.pins.filter(p => !ids.includes(p.id)) }
 }
 
-/** The user sent a new prompt: they have seen every answer pinned before it, which acks them all. */
+/** The person sent a prompt: hold the pane back while Claude clears what it dealt with. */
 export function startTurn(b: PinnedBoard): PinnedBoard {
-  return { ...b, pins: [] }
+  return { ...b, hold: b.step + 2 }
+}
+
+/** The turn ended: whatever is still open and behind later output may show. */
+export function endTurn(b: PinnedBoard): PinnedBoard {
+  return { ...b, hold: Math.min(b.hold ?? 0, b.step) }
 }
 
 /** A new main-loop model request within the turn. */
@@ -31,17 +47,22 @@ export function startStep(b: PinnedBoard): PinnedBoard {
   return { ...b, step: b.step + 1 }
 }
 
-/** The user closed the pane by hand: that acks every answer it held. */
+/** The user closed the pane by hand: that acks every item it held. */
 export function closeByPerson(b: PinnedBoard): PinnedBoard {
   return { ...b, pins: [] }
 }
 
-/** True once more output follows the answer than the reply it was pinned with. */
+/** True once more output follows the item than the reply it was pinned with. */
 export function isBehind(b: PinnedBoard, p: PinnedAnswer): boolean {
   return b.step - p.step >= 2
 }
 
-/** The pane shows while some open answer is behind later output. */
+/** The pane shows while some open item is behind later output and no prompt is holding it back. */
 export function isPaneWanted(b: PinnedBoard): boolean {
-  return b.pins.some(p => isBehind(b, p))
+  return b.step >= (b.hold ?? 0) && b.pins.some(p => isBehind(b, p))
+}
+
+/** Pins in the order the pane draws them: decisions first, then answers, each oldest first. */
+export function ordered(b: PinnedBoard): PinnedAnswer[] {
+  return [...b.pins.filter(p => kindOf(p) === 'decision'), ...b.pins.filter(p => kindOf(p) === 'answer')]
 }

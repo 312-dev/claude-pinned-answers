@@ -1,34 +1,35 @@
-// pinned-answers: a side pane of answers Claude pinned to the user's questions.
+// pinned-answers: a "Needs attention" side pane of items Claude pinned for the
+// user: answers to their questions, and decisions Claude is waiting on.
 //
-// Claude pins an answer with the pin_answer tool (topic, question, full
-// markdown answer, optional PNG shown as a thumbnail that opens on click) and
-// clears one with clear_answers, or by naming it in a
-// later pin's `supersedes`. The user acks a card in the pane (click, or
-// ctrl+x tab then `x`) or with /ack; sending a new prompt or closing the pane
-// acks every answer pinned so far. Only the person's own prompts ack: a turn
-// started by another session's message or a task notification does not. The
-// pane shows only while some open answer has more output below it than its
-// own reply (where the terminal is too narrow to place it, the status line
-// points to /answers instead): one that is
-// still the latest message is already readable in the chat. The board is kept with the conversation
-// (`lasts: "transcript"`), so it comes back on --resume and starts empty
-// after /clear.
+// Claude pins an item with the pin_item tool (kind, topic, question, full
+// markdown body, optional PNG shown as a thumbnail that opens on click) and
+// clears one with clear_items, or by naming it in a later pin's `supersedes`.
+// The user acks a card in the pane (click, or ctrl+x tab then `x`) or with
+// /ack, and closing the pane acks every card. A new prompt acks nothing by
+// itself: Claude clears the items that prompt dealt with, and the rest stay
+// open. The pane draws decisions first, and shows only while some open item
+// has more output below it than its own reply (where the terminal is too
+// narrow to place it, the status line points to /attention instead): one that
+// is still the latest message is already readable in the chat. The board is
+// kept with the conversation (`lasts: "transcript"`), so it comes back on
+// --resume and starts empty after /clear.
 
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { PinnedBoard, PinnedImage } from '../types'
-import { addPin, closeByPerson, isBehind, isPaneWanted, removePins, startStep, startTurn } from './board'
+import type { PinKind, PinnedBoard, PinnedImage } from '../types'
+import { addPin, closeByPerson, endTurn, isBehind, isPaneWanted, kindOf, ordered, removePins, startStep, startTurn } from './board'
 
 const PANE = 'pinned-answers'
 // Transparent: no fill under the cards, which carry their own borders.
-const PANE_OPEN = { id: PANE, title: 'Answers', backgroundColor: 'transparent' } as const
-const PIN_TOOL = 'mcp__pinned-answers__pin_answer'
+const PANE_OPEN = { id: PANE, title: 'Needs attention', backgroundColor: 'transparent' } as const
+const PIN_TOOL = 'mcp__pinned-answers__pin_item'
 // Prompt origins that are the person's own: typed at the terminal, or sent
 // through the Remote Control bridge from a phone or the web.
 const PERSON_ORIGINS: ReadonlySet<string> = new Set(['composer', 'bridge'])
-const CLEAR_TOOL = 'mcp__pinned-answers__clear_answers'
+const CLEAR_TOOL = 'mcp__pinned-answers__clear_items'
 const TEAL = '#3AA99F'
+const ORANGE = '#DA702C'
 const BLUE = '#4385BE'
 const EDGE = '#343331'
 
@@ -41,24 +42,28 @@ const board = atom({ plugin: 'pinned-answers', key: 'board' } as const, EMPTY, {
 const expanded = atom({ plugin: 'pinned-answers', key: 'expanded' } as const, null)
 
 const PIN_DESCRIPTION = [
-  'Whenever you answer a question the user asked (as opposed to doing a task they asked for),',
-  'call this in that same reply to pin the answer in a side pane, where it stays until they acknowledge it.',
-  'Pass the answer restated in full:',
-  'a few sentences of markdown, self-contained, readable without the chat around it.',
+  "Pin an item in the user's \"Needs attention\" side pane, where it stays until it is resolved.",
+  "Call it in the same reply for every answer to a question the user asked (kind 'answer'),",
+  "and for every decision you are waiting on from them (kind 'decision': a yes/no, a choice, a go-ahead),",
+  'including when that reply is the last message of your turn: the pane holds an item back while it is',
+  'still the latest message, and shows it only once later output has buried it.',
+  'Pass it restated in full: a few sentences of markdown, self-contained, readable without the chat around it',
+  '(for a decision: the options and your recommendation).',
   'Skip it for chit-chat, confirmations and progress reports on a task.',
-  'When this answer replaces an earlier pinned one (a correction, or the same question answered again),',
-  'list the earlier ids in `supersedes` and they clear. Returns the ids of the answers still open.',
+  'When this replaces an earlier pin (a correction, or the same question answered again),',
+  'list the earlier ids in `supersedes` and they clear. Returns the ids of the items still open.',
 ].join(' ')
 
 const CLEAR_DESCRIPTION = [
-  'Clear pinned answers by id when later work in the same reply makes one wrong or moot',
-  "(reason 'superseded'), or the user acks one there (reason 'acked').",
-  "The user's next message acks every open answer by itself, so there is no need to clear them then.",
-  'Returns the ids of the answers still open.',
+  'Clear pinned items by id. When the user sends a message, first clear every open item that message dealt with',
+  "(answered the decision, followed up on the answer, said it is done): reason 'acked'.",
+  "Clear one that later work makes wrong or moot with reason 'superseded'.",
+  'A message of theirs about something else clears nothing: leave those items open, so the pane shows them.',
+  'Returns the ids of the items still open.',
 ].join(' ')
 
 
-type PinInput = { topic?: unknown; question?: unknown; answer?: unknown; image?: unknown; supersedes?: unknown }
+type PinInput = { kind?: unknown; topic?: unknown; question?: unknown; body?: unknown; image?: unknown; supersedes?: unknown }
 
 // A cell is about twice as tall as it is wide, so a picture W px wide and H px
 // tall fills `columns` cells across and columns * H / W * CELL_ASPECT rows down.
@@ -101,15 +106,21 @@ function hhmm(at: number): string {
 }
 
 function summary(b: PinnedBoard): string {
-  if (b.pins.length === 0) return 'No pinned answers are open.'
-  return 'Open: ' + b.pins.map(p => `${p.id} (${p.topic})`).join(', ')
+  if (b.pins.length === 0) return 'Nothing is pinned.'
+  return 'Open: ' + ordered(b).map(p => `${p.id} (${kindOf(p)}: ${p.topic})`).join(', ')
 }
 
-// The card that starts expanded: the newest answer with output below it,
-// else the newest one.
+function kind(value: unknown): PinKind | null {
+  if (value === undefined || value === 'answer') return 'answer'
+  return value === 'decision' ? 'decision' : null
+}
+
+// The card that starts expanded: the oldest decision with output below it,
+// else the newest answer with output below it, else the newest item.
 function defaultCard(b: PinnedBoard): string | null {
   const older = b.pins.filter(p => isBehind(b, p))
-  return (older[older.length - 1] ?? b.pins[b.pins.length - 1])?.id ?? null
+  const decision = older.find(p => kindOf(p) === 'decision')
+  return (decision ?? older[older.length - 1] ?? b.pins[b.pins.length - 1])?.id ?? null
 }
 
 // The expanded card: the one the user chose, else the default.
@@ -119,8 +130,8 @@ async function openCard($: EngineInterface): Promise<string | null> {
   return b.pins.some(p => p.id === chosen) ? chosen : defaultCard(b)
 }
 
-// Opens or closes the pane to match the board: shown while any unacked
-// answer has later output below it (see board.ts).
+// Opens or closes the pane to match the board: shown while any open item has
+// later output below it and no prompt is holding it back (see board.ts).
 async function sync($: EngineInterface): Promise<void> {
   const b = await read($, board)
   const isWanted = isPaneWanted(b)
@@ -129,8 +140,8 @@ async function sync($: EngineInterface): Promise<void> {
   if (isWanted && pane === undefined) isPlaced = (await $.ui.open(PANE_OPEN)).isPlaced
   if (!isWanted && pane !== undefined) await $.ui.close({ id: PANE })
   // A pane opened unasked waits undrawn below 144 columns, so a narrow
-  // terminal would hide the answers without a sign. The status line says so.
-  await $.ui.status(isWanted && !isPlaced ? `📌 ${b.pins.length} pinned · /answers to show` : undefined)
+  // terminal would hide the items without a sign. The status line says so.
+  await $.ui.status(isWanted && !isPlaced ? `📌 ${b.pins.length} need attention · /attention to show` : undefined)
 }
 
 async function remove($: EngineInterface, gone: readonly string[]): Promise<PinnedBoard> {
@@ -141,13 +152,15 @@ async function remove($: EngineInterface, gone: readonly string[]): Promise<Pinn
 
 async function pin($: EngineInterface, input: PinInput) {
   const topic = text(input.topic)
-  const answer = text(input.answer)
-  if (topic === '' || answer === '') return { deny: 'pin_answer needs a topic and an answer.' }
+  const answer = text(input.body)
+  const k = kind(input.kind)
+  if (topic === '' || answer === '') return { deny: 'pin_item needs a topic and a body.' }
+  if (k === null) return { deny: "pin_item: kind is 'answer' or 'decision'." }
   const imagePath = text(input.image)
   const image = imagePath === '' ? null : await readPng($, imagePath)
-  if (imagePath !== '' && image === null) return { deny: `pin_answer: ${imagePath} is not a readable PNG (give an absolute path).` }
+  if (imagePath !== '' && image === null) return { deny: `pin_item: ${imagePath} is not a readable PNG (give an absolute path).` }
   const gone = ids(input.supersedes)
-  const added = { topic, question: text(input.question), answer, at: Date.now(), ...(image === null ? {} : { image }) }
+  const added = { kind: k, topic, question: text(input.question), answer, at: Date.now(), ...(image === null ? {} : { image }) }
   const b = await update($, board, b => addPin(b, added, gone), { lasts: 'transcript' })
   const id = b.pins.at(-1)?.id ?? ''
   await update($, expanded, () => null)
@@ -163,27 +176,35 @@ async function clear($: EngineInterface, input: ClearInput) {
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.tool.register({
-      name: 'pin_answer',
-      title: 'Pin answer',
+      name: 'pin_item',
+      title: 'Pin item',
       description: PIN_DESCRIPTION,
       isDeferred: false,
       isConcurrencySafe: true,
       inputSchema: {
         type: 'object',
         properties: {
+          kind: {
+            type: 'string',
+            enum: ['answer', 'decision'],
+            description: "'answer' to a question the user asked; 'decision' you are waiting on from them.",
+          },
           topic: { type: 'string', description: 'Two or three words naming the subject, e.g. "auth retries".' },
-          question: { type: 'string', description: "The user's question, restated in one line." },
-          answer: { type: 'string', description: 'The full answer in markdown, a few sentences, self-contained.' },
-          image: { type: 'string', description: 'Optional absolute path to a PNG that goes with the answer (a chart, a screenshot); shown as a thumbnail.' },
-          supersedes: { type: 'array', items: { type: 'string' }, description: 'Ids of earlier pinned answers this one replaces.' },
+          question: { type: 'string', description: "The user's question, or the decision asked of them, in one line." },
+          body: {
+            type: 'string',
+            description: 'The full answer, or the options and your recommendation; markdown, a few sentences, self-contained.',
+          },
+          image: { type: 'string', description: 'Optional absolute path to a PNG that goes with it (a chart, a screenshot); shown as a thumbnail.' },
+          supersedes: { type: 'array', items: { type: 'string' }, description: 'Ids of earlier pins this one replaces.' },
         },
-        required: ['topic', 'question', 'answer'],
+        required: ['kind', 'topic', 'question', 'body'],
         additionalProperties: false,
       },
     })
     await $.tool.register({
-      name: 'clear_answers',
-      title: 'Clear pinned answers',
+      name: 'clear_items',
+      title: 'Clear pinned items',
       description: CLEAR_DESCRIPTION,
       isDeferred: false,
       isConcurrencySafe: true,
@@ -197,10 +218,10 @@ export const register: Register = on => {
         additionalProperties: false,
       },
     })
-    await $.command.register({ name: 'answers', description: 'Show the pinned answers pane' })
+    await $.command.register({ name: 'attention', description: 'Show the Needs attention pane' })
     await $.command.register({
       name: 'ack',
-      description: 'Acknowledge the expanded pinned answer (or: /ack all, /ack <id>)',
+      description: 'Acknowledge the expanded pinned item (or: /ack all, /ack <id>)',
       argumentHint: '[all | id]',
     })
     await sync($)
@@ -213,9 +234,10 @@ export const register: Register = on => {
   on('tool.call', { tool: CLEAR_TOOL }, async ($, e) => clear($, e as unknown as ClearInput))
 
   // A prompt the person sent (Enter at the prompt, or through Remote Control)
-  // acks every answer pinned before it. Turns that other senders start, such
-  // as another session's message or a background task's notification, leave
-  // the answers open: the person has not read them yet.
+  // acks nothing itself; it holds the pane back while Claude clears the items
+  // that prompt dealt with (see board.ts). Turns that other senders start,
+  // such as another session's message or a background task's notification,
+  // hold nothing: no item can have been answered by them.
   on('prompt.submit', async ($, e, next) => {
     if (PERSON_ORIGINS.has(e.origin.kind)) {
       await update($, board, startTurn, { lasts: 'transcript' })
@@ -225,7 +247,7 @@ export const register: Register = on => {
     return next(e)
   })
 
-  // Each main-loop model request adds output below the answers pinned before
+  // Each main-loop model request adds output below the items pinned before
   // it, which is what makes one worth showing in the pane.
   on('turn.step', async function* ($, e, next) {
     if (e.agentId === undefined) {
@@ -233,6 +255,16 @@ export const register: Register = on => {
       await sync($)
     }
     return yield* next(e)
+  })
+
+  // The end of a main-loop turn releases a prompt's hold, so an item the
+  // prompt left alone shows even when the reply took a single step.
+  on('turn.complete', async ($, e, next) => {
+    if (e.agentId === undefined) {
+      await update($, board, endTurn, { lasts: 'transcript' })
+      await sync($)
+    }
+    return next(e)
   })
 
   // `x` while the pane has the keyboard acks the expanded card. A key hook
@@ -260,7 +292,7 @@ export const register: Register = on => {
     return next(e)
   })
 
-  on('command.run', { command: 'answers' }, async $ => {
+  on('command.run', { command: 'attention' }, async $ => {
     const b = await read($, board)
     await $.ui.open(PANE_OPEN)
     return { text: summary(b) }
@@ -323,12 +355,16 @@ export const register: Register = on => {
     }
 
     const cards = []
-    for (const p of b.pins) {
+    for (const p of ordered(b)) {
       const isOpen = p.id === openId
+      const isDecision = kindOf(p) === 'decision'
       const parts = [
         <Box key={`h:${p.id}`} flexDirection="row" justifyContent="space-between">
           <Button key={`hdr:${p.id}`} plain onPress={toggle(p.id)}>
-            <Text color={TEAL}>{p.topic}</Text>
+            <Text>
+              <Text bold color={isDecision ? ORANGE : TEAL}>{isDecision ? 'DECISION' : 'ANSWER'}</Text>
+              <Text color={isDecision ? ORANGE : TEAL}>{` ${p.topic}`}</Text>
+            </Text>
           </Button>
           <Text dimColor>{isBehind(b, p) ? hhmm(p.at) : `${hhmm(p.at)} latest`}</Text>
         </Box>,
@@ -352,7 +388,7 @@ export const register: Register = on => {
 
     return (
       <Box flexDirection="column">
-        <Text dimColor>{`📌 ANSWERS · ${b.pins.length} open`}</Text>
+        <Text dimColor>{`📌 NEEDS ATTENTION · ${b.pins.length} open`}</Text>
         <Box flexDirection="column" overflowY="scroll" flexGrow={1}>
           {b.pins.length === 0 ? <Text dimColor>Nothing pinned.</Text> : cards}
         </Box>

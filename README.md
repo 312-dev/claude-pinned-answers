@@ -1,19 +1,19 @@
 # pinned-answers
 
-A Claude Code plugin that keeps Claude's answers to your questions in a side pane until you acknowledge them.
+A Claude Code plugin that keeps what needs your attention in a side pane until it is dealt with: Claude's answers to your questions, and the decisions Claude is waiting on from you.
 
-When you ask a question mid-task, the answer scrolls away as soon as the work goes on. With this plugin Claude pins each answer (a topic, your question, and the full answer) as a card in a pane beside the chat. A card stays until you ack it, or until Claude supersedes it with a later answer. Sending your next message counts as having seen it.
+When you ask a question mid-task, the answer scrolls away as soon as the work goes on, and a question Claude asks you at the end of a long reply is easy to skip. With this plugin Claude pins each one as a card in a "Needs attention" pane beside the chat: an ANSWER card (a topic, your question, the full answer) or a DECISION card (a topic, what it needs from you, the options and its recommendation). A card stays until you ack it, Claude clears it because your message dealt with it, or a later pin supersedes it. A message of yours about something else leaves it open.
 
-![The Answers pane docked beside the chat, one card expanded](docs/screenshot.png)
+![The pane docked beside the chat, one card expanded](docs/screenshot.png)
 
 ## When the pane shows
 
-- It stays hidden while an answer is still the latest message: it is already on screen.
-- It opens when Claude keeps working after answering, so more output lands below the answer, and closes again when no such answer is left.
-- In a terminal under 144 columns Claude Code keeps an unasked pane hidden, so the status line shows `📌 N pinned · /answers to show` instead. `/answers` opens it at any width.
-- Sending a new message acks every answer pinned before it, so the pane closes and only answers from the new turn can bring it back. Only your own messages do this (typed, or sent through Remote Control): a turn started by another Claude session's message or a background task's notification leaves the answers open.
-- The newest answer with output below it starts expanded; the rest are collapsed to their header.
-- Closing the pane yourself also acks every answer on it. `/answers` opens it at any time.
+- It stays hidden while an item is still the latest message: it is already on screen.
+- It opens once more output lands below an item (Claude kept working, or you moved on to something else), and closes again when no such item is left.
+- In a terminal under 144 columns Claude Code keeps an unasked pane hidden, so the status line shows `📌 N need attention · /attention to show` instead. `/attention` opens it at any width.
+- Your next message acks nothing by itself. Claude clears the items that message dealt with, and the rest stay. So that an item you just answered does not flash up first, your message holds the pane back for Claude's first step, or until its reply ends if that comes sooner.
+- Decisions draw above answers. The oldest decision with output below it starts expanded (else the newest such answer); the rest are collapsed to their header.
+- Closing the pane yourself acks every item on it. `/attention` opens it at any time.
 
 ## Keys and commands
 
@@ -25,16 +25,16 @@ When you ask a question mid-task, the answer scrolls away as soon as the work go
 | Ack the expanded card | `x`, or click `[x] ack` |
 | Ack from the prompt | `/ack` (expanded card), `/ack a3`, `/ack all` |
 | Open a card's image full size | click the thumbnail, or `enter` on it |
-| Show the pane | `/answers` |
+| Show the pane | `/attention` |
 
-You can also just say in chat that you have taken an answer in; Claude clears it.
+You can also just say in chat that you have taken something in; Claude clears it.
 
 ## How Claude uses it
 
 The plugin gives Claude two tools:
 
-- `pin_answer` with `topic`, `question`, `answer` (markdown), an optional `image` (absolute path to a PNG, such as a chart or screenshot) and an optional `supersedes` list of earlier ids. Claude calls it in the same reply that answers your question.
-- `clear_answers` with `ids` and a `reason` (`acked` or `superseded`).
+- `pin_item` with `kind` (`answer` or `decision`), `topic`, `question`, `body` (markdown), an optional `image` (absolute path to a PNG, such as a chart or screenshot) and an optional `supersedes` list of earlier ids. Claude calls it in the same reply that answers your question or asks you to decide, including when that reply ends its turn.
+- `clear_items` with `ids` and a `reason` (`acked` or `superseded`). When you send a message, Claude first clears the items it dealt with.
 
 Both answer without a permission prompt, since they only change the plugin's own state.
 
@@ -44,7 +44,7 @@ The board is kept with the conversation: `claude --resume` and `--continue` brin
 
 ## Requirements
 
-Claude Code with plugin hooks modules (2.1.337 or later), in the fullscreen layout (`"tui": "fullscreen"` in settings), where a pane docks beside the transcript. A pane that opens by itself needs a wide enough terminal (about 110 to 144 columns, depending on whether you have opened it before); in a narrower one it waits until you widen the window or run `/answers`. Images draw in terminals with the kitty graphics protocol (kitty, Ghostty) or iTerm2's inline images; elsewhere the card shows the file name. Inside tmux they need `allow-passthrough` and `focus-events` on.
+Claude Code with plugin hooks modules (2.1.337 or later), in the fullscreen layout (`"tui": "fullscreen"` in settings), where a pane docks beside the transcript. A pane that opens by itself needs a wide enough terminal (about 110 to 144 columns, depending on whether you have opened it before); in a narrower one it waits until you widen the window or run `/attention`. Images draw in terminals with the kitty graphics protocol (kitty, Ghostty) or iTerm2's inline images; elsewhere the card shows the file name. Inside tmux they need `allow-passthrough` and `focus-events` on.
 
 ## Install
 

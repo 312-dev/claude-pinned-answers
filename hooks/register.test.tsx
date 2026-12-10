@@ -1,13 +1,14 @@
-// Tests for pinned-answers: the visibility rule (hidden while an answer is
+// Tests for pinned-answers: the visibility rule (hidden while an item is
 // still the latest message, shown once a later model request adds output
-// below it, all acked by the person's next prompt but not a peer's), clearing by supersede, and acking
+// below it), the person's prompt acking nothing but holding the pane back
+// until the turn ends, clearing by supersede and by clear_items, and acking
 // from the pane.
 
 import { expect, test } from 'claude-code/testing'
 import type { EngineInterface, TurnStepChunk, TurnStepInput, TurnStepResult } from 'claude-code'
 
-const PIN = 'mcp__pinned-answers__pin_answer'
-const CLEAR = 'mcp__pinned-answers__clear_answers'
+const PIN = 'mcp__pinned-answers__pin_item'
+const CLEAR = 'mcp__pinned-answers__clear_items'
 
 // The engine's model request, answered with an empty response.
 async function* stepStub(_: EngineInterface, e: TurnStepInput): AsyncGenerator<TurnStepChunk, TurnStepResult> {
@@ -20,7 +21,7 @@ const PANE = {
   component: 'Pane',
   requestId: 'pinned-answers',
   props: {
-    title: 'Answers',
+    title: 'Needs attention',
     isFocused: false,
     bodyColumns: 50,
     placement: 'dock',
@@ -51,6 +52,7 @@ test('the pane follows the visibility rule, supersede and ack', async ($, on) =>
   const seen: string[] = []
   on('prompt.submit', (_, e) => (seen.push(e.origin.kind), { value: undefined, text: e.text }))
   on('turn.step', stepStub)
+  on('turn.complete', () => ({ text: '' }))
 
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   const turn = () => $.turn.start({ text: 'q', turnId: `t${turns + 1}` })
@@ -61,14 +63,14 @@ test('the pane follows the visibility rule, supersede and ack', async ($, on) =>
 
   await turn()
   await step()
-  await $.tool.call({ tool: PIN, topic: 'first', question: 'q1?', answer: 'one' })
+  await $.tool.call({ tool: PIN, kind: 'answer', topic: 'first', question: 'q1?', body: 'one' })
   expect(open.has('pinned-answers')).toBe(false)
   await step()
   expect(open.has('pinned-answers')).toBe(false) // its reply is the latest message: hidden
   await step()
   expect(open.has('pinned-answers')).toBe(true) // more output below it: shown
 
-  await $.tool.call({ tool: PIN, topic: 'second', question: 'q2?', answer: 'two', supersedes: ['a1'] })
+  await $.tool.call({ tool: PIN, kind: 'answer', topic: 'second', question: 'q2?', body: 'two', supersedes: ['a1'] })
   expect(open.has('pinned-answers')).toBe(false) // a1 superseded, a2 is latest: hidden
 
   await step()
@@ -81,21 +83,27 @@ test('the pane follows the visibility rule, supersede and ack', async ($, on) =>
   await step()
   expect(open.has('pinned-answers')).toBe(true)
 
+  // The person's prompt acks nothing: it holds the pane back while Claude
+  // clears what the prompt dealt with, and the turn's end releases it.
   await $.prompt.submit({ text: 'q', origin: { kind: 'composer' } } as never)
   await turn()
-  expect(open.has('pinned-answers')).toBe(false) // the person's prompt acked a2
+  expect(open.has('pinned-answers')).toBe(false) // held
   expect(seen).toEqual(['peer', 'composer'])
-  await $.tool.call({ tool: PIN, topic: 'third', question: 'q3?', answer: 'three' })
+  await step()
+  await $.tool.call({ tool: PIN, kind: 'decision', topic: 'third', question: 'q3?', body: 'three' })
+  expect(open.has('pinned-answers')).toBe(false) // still held
+  await $.turn.complete({ turnId: `t${turns}`, answer: '', durationMs: 0, isAborted: false, reason: 'answer' })
+  expect(open.has('pinned-answers')).toBe(true) // a2 was left alone: shown
   await step()
   await step()
 
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  expect((await ui.find({ type: 'Text', text: /ANSWERS/ }))?.text).toBe('📌 ANSWERS · 1 open')
-  await ui.press({ key: 'ack:a3' })
-  expect(open.has('pinned-answers')).toBe(false) // acked: nothing open
+  expect((await ui.find({ type: 'Text', text: /NEEDS ATTENTION/ }))?.text).toBe('📌 NEEDS ATTENTION · 2 open')
+  await ui.press({ key: 'ack:a3' }) // the decision draws first and starts expanded
+  expect(open.has('pinned-answers')).toBe(true) // a2 still open
   await ui.unmount()
 
-  await $.tool.call({ tool: CLEAR, ids: ['a3'], reason: 'acked' })
+  await $.tool.call({ tool: CLEAR, ids: ['a2'], reason: 'acked' })
   expect(open.size).toBe(0)
 })
 
@@ -119,9 +127,9 @@ test('an answer with a PNG shows a thumbnail sized from its header', async ($, o
 
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await $.turn.start({ text: 'q', turnId: 't1' })
-  const bad = await $.tool.call({ tool: PIN, topic: 't', question: 'q', answer: 'a', image: '/tmp/notes.txt' })
+  const bad = await $.tool.call({ tool: PIN, kind: 'answer', topic: 't', question: 'q', body: 'a', image: '/tmp/notes.txt' })
   expect('deny' in bad && typeof bad.deny === 'string').toBe(true)
-  await $.tool.call({ tool: PIN, topic: 'chart', question: 'q?', answer: 'see chart', image: '/tmp/chart.png' })
+  await $.tool.call({ tool: PIN, kind: 'answer', topic: 'chart', question: 'q?', body: 'see chart', image: '/tmp/chart.png' })
   for (const index of [0, 1]) for await (const _ of $.turn.step({ turnId: 't1', index, model: 'm', messageCount: 0 })) void _
 
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
@@ -152,9 +160,9 @@ test('a pane with no room to show leaves a status-line hint', async ($, on) => {
 
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await $.turn.start({ text: 'q', turnId: 't1' })
-  await $.tool.call({ tool: PIN, topic: 'narrow', question: 'q?', answer: 'a' })
+  await $.tool.call({ tool: PIN, kind: 'answer', topic: 'narrow', question: 'q?', body: 'a' })
   for (const index of [0, 1]) for await (const _ of $.turn.step({ turnId: 't1', index, model: 'm', messageCount: 0 })) void _
-  expect(statuses.at(-1)).toBe('📌 1 pinned · /answers to show')
+  expect(statuses.at(-1)).toBe('📌 1 need attention · /attention to show')
 
   await $.tool.call({ tool: CLEAR, ids: ['a1'], reason: 'acked' })
   expect(statuses.at(-1)).toBe(undefined)

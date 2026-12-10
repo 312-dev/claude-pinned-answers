@@ -1,15 +1,20 @@
-// The pinned-answers mod's $.state contract: the board of pinned answers kept
-// with each conversation, and the pane's own view state.
+// The pinned-answers mod's $.state contract: the board of items that need the
+// user's attention, kept with each conversation, and the pane's own view state.
 
-/** One answer Claude pinned to a question of the user's. */
+/** An answer to the user's question, or a decision Claude is waiting on from them. */
+export type PinKind = 'answer' | 'decision'
+
+/** One item Claude pinned for the user. */
 export type PinnedAnswer = {
   /** Short id Claude names it by when it supersedes or clears it (`a3`). */
   id: string
-  /** A few words naming what the question was about, drawn on the card header. */
+  /** Answer or decision; absent on pins stored before kinds existed, which are answers. */
+  kind?: PinKind
+  /** A few words naming what it is about, drawn on the card header. */
   topic: string
-  /** The user's question, as Claude restated it. */
+  /** The user's question as Claude restated it, or the decision asked of them. */
   question: string
-  /** The full answer, markdown, self-contained. */
+  /** The full answer, or the options and Claude's recommendation; markdown, self-contained. */
   answer: string
   /** A PNG that goes with the answer, shown as a thumbnail under it. */
   image?: PinnedImage
@@ -24,10 +29,12 @@ export type PinnedImage = { path: string; width: number; height: number }
 
 /** Everything kept with the conversation (`lasts: "transcript"`). */
 export type PinnedBoard = {
-  /** Unacked answers, oldest first. */
+  /** Open items, oldest first. */
   pins: PinnedAnswer[]
   /** Main-loop model requests started so far; a pin two or more behind has later output below it. */
   step: number
+  /** The pane stays hidden until `step` reaches this; set by the person's prompt, released when the turn ends. */
+  hold?: number
   /** The last id number handed out. */
   seq: number
 }
