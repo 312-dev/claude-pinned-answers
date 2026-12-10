@@ -52,6 +52,8 @@ test('the pane follows the visibility rule, supersede and ack', async ($, on) =>
   const texts: string[] = []
   on('prompt.submit', (_, e) => (seen.push(e.origin.kind), texts.push(e.text), { value: undefined, text: e.text }))
   on('prompt.autocomplete', () => ({ suggestions: [] }))
+  on('prompt.edit', (_, e) => ({ text: e.text + e.inputText, cursor: e.cursor + e.inputText.length }))
+  on('prompt.change', () => ({ text: '' }))
   on('turn.step', stepStub)
   on('turn.complete', () => ({ text: '' }))
 
@@ -103,6 +105,13 @@ test('the pane follows the visibility rule, supersede and ack', async ($, on) =>
   expect(typed.suggestions.map(r => r.text)).toEqual(['#D1', '#A2'])
   const narrowed = await $.prompt.autocomplete({ text: 'ok #thi', cursor: 7, token: '#thi', start: 3 })
   expect(narrowed.suggestions.map(r => r.text)).toEqual(['#D1'])
+  // Typing a reference expands that card; the last reference wins.
+  const body = async (t: string) => (await ui.find({ type: 'Markdown', text: t })) !== undefined
+  await $.prompt.edit({ origin: { kind: 'composer' }, text: 'ok #D1 then #A', cursor: 14, start: 14, end: 14, inputText: '2' } as never)
+  expect(await body('two')).toBe(true)
+  expect(await body('three')).toBe(false)
+  await $.prompt.edit({ origin: { kind: 'composer' }, text: 'ok #A2 and #d', cursor: 13, start: 13, end: 13, inputText: '1' } as never)
+  expect(await body('three')).toBe(true)
   await $.prompt.submit({ text: '#d1 yes', origin: { kind: 'composer' } } as never)
   expect(texts.at(-1)).toContain('- #D1 (decision, "third"): q3?')
   await $.prompt.submit({ text: 'no refs here', origin: { kind: 'composer' } } as never)

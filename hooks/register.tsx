@@ -6,7 +6,9 @@
 // clears one with clear_items, or by naming it in a later pin's `supersedes`.
 // Each pin is labelled per chat, D1, D2... for decisions and A1, A2... for
 // answers. Typing `#` in the prompt box lists the open items, and a `#D2` in a
-// sent prompt gets a note naming the item, so the reply targets it.
+// sent prompt gets a note naming the item, so the reply targets it. The card
+// the draft's last `#` reference names expands as it is typed, and stays
+// expanded once the prompt is sent.
 // The user acks a card in the pane (click, or ctrl+x tab then `x`) or with
 // /ack, and closing the pane acks every card. A new prompt acks nothing by
 // itself: Claude clears the items that prompt dealt with, and the rest stay
@@ -126,6 +128,23 @@ function refNote(b: PinnedBoard, text: string): string | null {
   if (pins.length === 0) return null
   const lines = pins.map(p => `- #${labelOf(p)} (${kindOf(p)}, "${p.topic}"): ${p.question || p.answer.slice(0, 200)}`)
   return ['[pinned items this message names]', ...lines].join('\n')
+}
+
+// The open item the last `#` reference in a draft names, if any.
+function lastRef(b: PinnedBoard, text: string): string | null {
+  const named = [...text.matchAll(REF)].map(m => m[1] ?? '')
+  for (const ref of named.reverse()) {
+    const hit = b.pins.find(p => isNamed(p, ref))
+    if (hit !== undefined) return hit.id
+  }
+  return null
+}
+
+// Expands the card the draft's last `#` reference names; a draft naming none
+// leaves the pane as the person last set it.
+async function followDraft($: EngineInterface, text: string): Promise<void> {
+  const id = lastRef(await read($, board), text)
+  if (id !== null && (await read($, expanded)) !== id) await update($, expanded, () => id)
 }
 
 function kind(value: unknown): PinKind | null {
@@ -262,7 +281,8 @@ export const register: Register = on => {
   on('prompt.submit', async ($, e, next) => {
     if (!PERSON_ORIGINS.has(e.origin.kind)) return next(e)
     await update($, board, startTurn, { lasts: 'transcript' })
-    await update($, expanded, () => null)
+    const ref = lastRef(await read($, board), e.text)
+    await update($, expanded, () => ref)
     await sync($)
     if (e.command !== undefined) return next(e)
     const note = refNote(await read($, board), e.text)
@@ -278,6 +298,18 @@ export const register: Register = on => {
       .filter(p => q === '' || labelOf(p).toUpperCase().startsWith(q) || p.topic.toUpperCase().includes(q))
       .map(p => ({ text: `#${labelOf(p)}`, label: `#${labelOf(p)} ${p.topic}`, description: p.question }))
     return { suggestions: [...mine.suggestions, ...rows] }
+  })
+
+  // As the person types, the card their last `#D2` names expands. Taking a
+  // row from the `#` list fills the box without an edit, hence prompt.change.
+  on('prompt.edit', async ($, e, next) => {
+    const box = await next(e)
+    await followDraft($, box.text)
+    return box
+  })
+  on('prompt.change', async ($, e, next) => {
+    await followDraft($, e.text)
+    return next(e)
   })
 
   // Each main-loop model request adds output below the items pinned before
