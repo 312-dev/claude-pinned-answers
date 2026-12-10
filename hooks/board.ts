@@ -6,7 +6,9 @@
 // Steps count main-loop model requests. pin_item is a tool call in step S;
 // the reply text after it arrives in step S+1, which is the latest message.
 // Step S+2 starts only when S+1 ended in another tool call, so by then more
-// output sits below the item and the pane is worth showing.
+// output sits below the item and the pane is worth showing. Once the turn
+// ends, an open decision shows whether or not it is buried: the chat is now
+// waiting on it, and its sidebar badge already says so.
 //
 // A prompt from the person acks nothing by itself: an item stays open until
 // Claude clears it (the prompt dealt with it) or the person acks it in the
@@ -63,12 +65,15 @@ export function removePins(b: PinnedBoard, refs: readonly string[]): PinnedBoard
 
 /** The person sent a prompt: hold the pane back while Claude clears what it dealt with. */
 export function startTurn(b: PinnedBoard): PinnedBoard {
-  return { ...b, hold: b.step + 2 }
+  return { ...b, hold: b.step + 2, isIdle: false }
 }
 
-/** The turn ended: whatever is still open and behind later output may show. */
+/**
+ * The turn ended: whatever is still open and behind later output may show, and
+ * so may an open decision, buried or not, since the chat now waits on it.
+ */
 export function endTurn(b: PinnedBoard): PinnedBoard {
-  return { ...b, hold: Math.min(b.hold ?? 0, b.step) }
+  return { ...b, hold: Math.min(b.hold ?? 0, b.step), isIdle: true }
 }
 
 /** A new main-loop model request within the turn. */
@@ -87,11 +92,13 @@ export function isBehind(b: PinnedBoard, p: PinnedAnswer): boolean {
 }
 
 /**
- * The pane shows while some open item is behind later output. A prompt's hold
- * only keeps a closed pane from opening; a pane already up stays up.
+ * The pane shows while some open item is behind later output, or while the
+ * chat is idle with a decision open. A prompt's hold only keeps a closed pane
+ * from opening; a pane already up stays up.
  */
 export function isPaneWanted(b: PinnedBoard, isOpen = false): boolean {
-  return (isOpen || b.step >= (b.hold ?? 0)) && b.pins.some(p => isBehind(b, p))
+  const isWaiting = b.isIdle !== false && b.pins.some(p => kindOf(p) === 'decision')
+  return (isOpen || b.step >= (b.hold ?? 0)) && (isWaiting || b.pins.some(p => isBehind(b, p)))
 }
 
 /** Pins in the order the pane draws them: decisions first, then answers, each oldest first. */

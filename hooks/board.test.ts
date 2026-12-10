@@ -115,3 +115,18 @@ test('pins stored before labels get one, and keep answering to their old id', ()
   expect(removePins(s, ['a9']).pins).toEqual([])
   expect(addPin(s, pin('next', 'decision'), []).pins.map(p => p.label)).toEqual(['D1', 'D2'])
 })
+
+test('an open decision shows once the turn ends, even as the latest message', () => {
+  let s = startStep(startTurn(EMPTY))
+  s = addPin(s, pin('ends the turn', 'decision'), [])
+  expect(isPaneWanted(s)).toBe(false) // mid-turn and latest: held
+  s = endTurn(s)
+  expect(isPaneWanted(s)).toBe(true) // the chat now waits on it
+  s = startTurn(s) // he replies about something else
+  expect(isPaneWanted(s)).toBe(false) // a closed pane waits out the hold
+  s = endTurn(s)
+  expect(isPaneWanted(s)).toBe(true)
+
+  let a = endTurn(addPin(startStep(startTurn(EMPTY)), pin('an answer'), []))
+  expect(isPaneWanted(a)).toBe(false) // a turn-ending answer still waits to be buried
+})

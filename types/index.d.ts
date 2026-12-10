@@ -37,6 +37,8 @@ export type PinnedBoard = {
   step: number
   /** The pane stays hidden until `step` reaches this; set by the person's prompt, released when the turn ends. */
   hold?: number
+  /** False from the person's prompt until the turn ends; an open decision shows while the chat is idle. Absent on boards stored before it, read as idle. */
+  isIdle?: boolean
   /** The last `a` id number handed out, before labels existed. */
   seq: number
   /** The last decision and answer label numbers handed out. */

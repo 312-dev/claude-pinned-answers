@@ -12,10 +12,11 @@
 // The user acks a card in the pane (click, or ctrl+x tab then `x`) or with
 // /ack, and closing the pane acks every card. A new prompt acks nothing by
 // itself: Claude clears the items that prompt dealt with, and the rest stay
-// open. The pane draws decisions first, and shows only while some open item
-// has more output below it than its own reply (where the terminal is too
-// narrow to place it, the status line points to /attention instead): one that
-// is still the latest message is already readable in the chat. The board is
+// open. The pane draws decisions first, and shows while some open item has
+// more output below it than its own reply, or once the turn has ended with a
+// decision open (where the terminal is too narrow to place it, the status line
+// points to /attention instead): an answer that is still the latest message is
+// already readable in the chat. The board is
 // kept with the conversation (`lasts: "transcript"`), so it comes back on
 // --resume and starts empty after /clear.
 
@@ -50,8 +51,8 @@ const PIN_DESCRIPTION = [
   "Pin an item in the user's \"Needs attention\" side pane, where it stays until it is resolved.",
   "Call it in the same reply for every answer to a question the user asked (kind 'answer'),",
   "and for every decision you are waiting on from them (kind 'decision': a yes/no, a choice, a go-ahead),",
-  'including when that reply is the last message of your turn: the pane holds an item back while it is',
-  'still the latest message, and shows it only once later output has buried it.',
+  'including when that reply is the last message of your turn: the pane holds an answer back while it is',
+  'still the latest message, and shows a decision once your turn ends.',
   'Pass it restated in full: a few sentences of markdown, self-contained, readable without the chat around it',
   '(for a decision: the options and your recommendation).',
   'Skip it for chit-chat, confirmations and progress reports on a task.',
@@ -183,7 +184,8 @@ async function publishDecisions($: EngineInterface, b: PinnedBoard): Promise<voi
 }
 
 // Opens or closes the pane to match the board: shown while any open item has
-// later output below it; a prompt's hold delays only an opening (see board.ts).
+// later output below it, or the turn has ended with a decision open; a
+// prompt's hold delays only an opening (see board.ts).
 async function sync($: EngineInterface): Promise<void> {
   const b = await read($, board)
   await publishDecisions($, b)

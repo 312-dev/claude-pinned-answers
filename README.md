@@ -8,7 +8,7 @@ When you ask a question mid-task, the answer scrolls away as soon as the work go
 
 ## When the pane shows
 
-- It stays hidden while an item is still the latest message: it is already on screen.
+- It stays hidden while an answer is still the latest message: it is already on screen. A decision shows as soon as Claude's turn ends, since the chat is then waiting on you (and its cmux row carries the orange badge).
 - It opens once more output lands below an item (Claude kept working, or you moved on to something else), and closes again when no such item is left.
 - In a terminal under 144 columns Claude Code keeps an unasked pane hidden, so the status line shows `📌 N need attention · /attention to show` instead. `/attention` opens it at any width.
 - Each card has a label, counted per chat: D1, D2... for decisions, A1, A2... for answers. Type `#` in the prompt box to pick an open item (`#D2`, filtered by label or topic as you type); when you send, the plugin adds a note under your message naming that item, so Claude cannot attach your reply to the wrong one. The card your draft's last `#` reference names expands as you type, and stays expanded after you send.
