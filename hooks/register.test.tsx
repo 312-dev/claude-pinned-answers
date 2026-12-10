@@ -160,7 +160,8 @@ test('an answer with a PNG shows a thumbnail sized from its header', async ($, o
 
   // A press on the thumbnail opens the file with the system's opener.
   await ui.press({ key: 'img:/tmp/chart.png' })
-  expect(ran).toEqual([['open', '/tmp/chart.png']])
+  // The sidebar badge hears the decision count once (none open here), then the image opens.
+  expect(ran.map(r => (r[0] === '/bin/sh' ? ['badge', r.at(-1)] : r))).toEqual([['badge', '0'], ['open', '/tmp/chart.png']])
   await ui.unmount()
 })
 

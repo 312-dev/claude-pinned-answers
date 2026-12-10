@@ -167,10 +167,26 @@ async function openCard($: EngineInterface): Promise<string | null> {
   return b.pins.some(p => p.id === chosen) ? chosen : defaultCard(b)
 }
 
+// The open-decision count last handed to cmux-sidebar-decisions; a reload
+// starts it over, so the count is written again at the next sync.
+let publishedDecisions: number | null = null
+
+// Hands the chat's open-decision count to `cmux-sidebar-decisions` (Grayson's
+// dotfiles), which badges the chat's cmux sidebar row orange. Only on a
+// change; a machine without the script, or a chat outside cmux, does nothing.
+async function publishDecisions($: EngineInterface, b: PinnedBoard): Promise<void> {
+  const n = b.pins.filter(p => kindOf(p) === 'decision').length
+  if (n === publishedDecisions) return
+  publishedDecisions = n
+  const script = 'f="$HOME/.local/bin/cmux-sidebar-decisions"; [ -x "$f" ] && exec "$f" "$1"; exit 0'
+  await $.process.run(['/bin/sh', '-c', script, 'sh', String(n)], { timeoutMs: 15000 }).catch(() => undefined)
+}
+
 // Opens or closes the pane to match the board: shown while any open item has
 // later output below it; a prompt's hold delays only an opening (see board.ts).
 async function sync($: EngineInterface): Promise<void> {
   const b = await read($, board)
+  await publishDecisions($, b)
   const pane = (await $.ui.panes()).find(p => p.id === PANE)
   const isWanted = isPaneWanted(b, pane !== undefined)
   let isPlaced = pane?.isPlaced ?? false
