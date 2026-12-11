@@ -101,24 +101,27 @@ test('the pane follows the visibility rule, supersede and ack', async ($, on) =>
 
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect((await ui.find({ type: 'Text', text: /NEEDS ATTENTION/ }))?.text).toBe('📌 NEEDS ATTENTION · 2 open')
-  // `#` lists the open items, decisions first; a sent `#d1` gets a note naming it.
+  // ` or # lists the open items, decisions first; a sent `1 gets a note naming it.
   const typed = await $.prompt.autocomplete({ text: '#', cursor: 1, token: '#', start: 0 })
-  expect(typed.suggestions.map(r => r.text)).toEqual(['#D1', '#A2'])
+  expect(typed.suggestions.map(r => r.text)).toEqual(['`1', '#A2'])
+  // A backtick lists them too.
+  const ticked = await $.prompt.autocomplete({ text: '`', cursor: 1, token: '`', start: 0 })
+  expect(ticked.suggestions.map(r => r.label)).toEqual(['`1 third', '#A2 second'])
   const narrowed = await $.prompt.autocomplete({ text: 'ok #thi', cursor: 7, token: '#thi', start: 3 })
-  expect(narrowed.suggestions.map(r => r.text)).toEqual(['#D1'])
+  expect(narrowed.suggestions.map(r => r.text)).toEqual(['`1'])
   // Typing a reference expands that card; the last reference wins.
   const body = async (t: string) => (await ui.find({ type: 'Markdown', text: t })) !== undefined
-  await $.prompt.edit({ origin: { kind: 'composer' }, text: 'ok #D1 then #A', cursor: 14, start: 14, end: 14, inputText: '2' } as never)
+  await $.prompt.edit({ origin: { kind: 'composer' }, text: 'ok `1 then #A', cursor: 13, start: 13, end: 13, inputText: '2' } as never)
   expect(await body('two')).toBe(true)
   expect(await body('three')).toBe(false)
-  await $.prompt.edit({ origin: { kind: 'composer' }, text: 'ok #A2 and #d', cursor: 13, start: 13, end: 13, inputText: '1' } as never)
+  await $.prompt.edit({ origin: { kind: 'composer' }, text: 'ok #A2 and `', cursor: 12, start: 12, end: 12, inputText: '1' } as never)
   expect(await body('three')).toBe(true)
-  await $.prompt.submit({ text: '#d1 yes', origin: { kind: 'composer' } } as never)
+  await $.prompt.submit({ text: '`1 yes', origin: { kind: 'composer' } } as never)
   // The notes ride beside the prompt for the model; the prompt itself is as typed.
-  expect(texts.at(-1)).toBe('#d1 yes')
-  expect(contexts.at(-1)).toContain('- #D1 (decision, "third"): q3?')
+  expect(texts.at(-1)).toBe('`1 yes')
+  expect(contexts.at(-1)).toContain('- `1 (decision, "third"): q3?')
   // Every open item is listed with its age in the person's prompts.
-  expect(contexts.at(-1)).toMatch(/- D1 \(decision, "third"\), pinned \d+ of the user's messages ago|- D1 \(decision, "third"\), pinned in your last reply/)
+  expect(contexts.at(-1)).toMatch(/- `1 \(decision, "third"\), pinned (\d+ of the user's messages ago|in your last reply)/)
   expect(contexts.at(-1)).toContain("clear_items (reason 'acked')")
   await $.prompt.submit({ text: 'no refs here', origin: { kind: 'composer' } } as never)
   expect(texts.at(-1)).toBe('no refs here')
@@ -278,8 +281,8 @@ test('a pin, clear or highlight call draws one line in the transcript; ctrl+o sh
   }) as never
   const pinInput = { kind: 'decision', topic: '1Password CLI access', question: 'q?', body: 'a long body that should not show' }
 
-  let ui = await $.ui.mount(row('pin_item', pinInput, 'Pinned as D5. Open: D5 (decision: 1Password CLI access)'))
-  expect(await ui.find({ type: 'Text', text: /📌 Pinned D5 decision/ })).toBeDefined()
+  let ui = await $.ui.mount(row('pin_item', pinInput, 'Pinned as `5. Open: `5 (decision: 1Password CLI access)'))
+  expect(await ui.find({ type: 'Text', text: /📌 Pinned `5 decision/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /long body/ })).toBeUndefined()
   await ui.unmount()
 

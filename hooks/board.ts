@@ -27,14 +27,27 @@ export function kindOf(p: PinnedAnswer): PinKind {
   return p.kind ?? 'answer'
 }
 
-/** The name an item goes by: its label, or its id on a pin stored before labels. */
+/**
+ * The name an item goes by on screen: a decision is a backtick and its
+ * number (`` `3 ``), an answer its label (`A1`); a pin stored before labels
+ * goes by its id.
+ */
 export function labelOf(p: PinnedAnswer): string {
-  return p.label ?? p.id
+  const label = p.label ?? p.id
+  const n = /^D(\d+)$/.exec(label)?.[1]
+  return n === undefined ? label : `\`${n}`
 }
 
-/** True when `ref` names this item, by id or by label (case ignored). */
+/** How a prompt names the item: `` `3 `` for a decision, `#A1` for an answer. */
+export function refOf(p: PinnedAnswer): string {
+  const label = labelOf(p)
+  return label.startsWith('`') ? label : `#${label}`
+}
+
+/** True when `ref` names this item: its id, stored label (`D3`) or shown one (`` `3 ``), with or without `#`, case ignored. */
 export function isNamed(p: PinnedAnswer, ref: string): boolean {
-  return p.id === ref || labelOf(p).toUpperCase() === ref.trim().toUpperCase()
+  const r = ref.trim().replace(/^#/, '').toUpperCase()
+  return p.id === ref || [p.id, p.label ?? '', labelOf(p)].some(name => name !== '' && name.toUpperCase() === r)
 }
 
 /** Gives every unlabelled pin the next D or A label, oldest first; a no-op once all have one. */

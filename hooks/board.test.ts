@@ -5,7 +5,7 @@
 
 import { expect, test } from 'claude-code/testing'
 
-import { addPin, ageOf, closeByPerson, endTurn, isPaneWanted, labelled, ordered, removePins, startStep, startTurn } from './board'
+import { addPin, ageOf, closeByPerson, endTurn, labelOf, refOf, isPaneWanted, labelled, ordered, removePins, startStep, startTurn } from './board'
 import type { PinKind, PinnedBoard } from '../types'
 
 const EMPTY: PinnedBoard = { pins: [], step: 0, seq: 0 }
@@ -106,6 +106,11 @@ test('decisions and answers are labelled D1, D2 and A1 apiece; refs match either
   expect(s.pins.map(p => p.label)).toEqual(['A1', 'D2'])
   s = addPin(s, pin('third decision', 'decision'), ['D2'])
   expect(s.pins.map(p => p.label)).toEqual(['A1', 'D3']) // numbers are never reused
+  // On screen a decision is a backtick and its number; any of its names finds it.
+  expect(s.pins.map(labelOf)).toEqual(['A1', '`3'])
+  expect(s.pins.map(refOf)).toEqual(['#A1', '`3'])
+  for (const ref of ['`3', 'D3', '#d3']) expect(removePins(s, [ref]).pins.map(p => p.label)).toEqual(['A1'])
+  expect(removePins(s, ['#A1']).pins.map(p => p.label)).toEqual(['D3'])
 })
 
 test('pins stored before labels get one, and keep answering to their old id', () => {

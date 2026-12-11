@@ -11,7 +11,7 @@ When you ask a question mid-task, the answer scrolls away as soon as the work go
 - It stays hidden while an answer is still the latest message: it is already on screen. A decision shows as soon as Claude's turn ends, since the chat is then waiting on you (and its cmux row carries the orange badge).
 - It opens once more output lands below an item (Claude kept working, or you moved on to something else), and closes again when no such item is left.
 - In a terminal under 144 columns Claude Code keeps an unasked pane hidden, so the status line shows `📌 N need attention · /attention to show` instead. `/attention` opens it at any width.
-- Each card has a label, counted per chat: D1, D2... for decisions, A1, A2... for answers. Type `#` in the prompt box to pick an open item (`#D2`, filtered by label or topic as you type); when you send, the plugin adds a note under your message naming that item, so Claude cannot attach your reply to the wrong one. The card your draft's last `#` reference names expands as you type, and stays expanded after you send.
+- Each card has a label, counted per chat: `` `1 ``, `` `2 ``... (a backtick and a number) for decisions, A1, A2... for answers. Type `` ` `` or `#` in the prompt box to pick an open item (`` `2 `` or `#A1`, filtered by number or topic as you type); when you send, the plugin adds a note for Claude naming that item, so it cannot attach your reply to the wrong one. The older `#D2` form still works. The card your draft's last reference names expands as you type, and stays expanded after you send.
 - In cmux with Grayson's custom sidebar, the chat's row shows its open DECISION count as an orange badge, in place of the blue unread count (`cmux-sidebar-decisions` in his dotfiles; elsewhere nothing happens).
 - Each of your messages carries a note for Claude alone (not shown in the chat) listing every open item and how many of your messages ago it was pinned, with the order to clear what the message dealt with and any answer gone stale (3 or more messages old with nothing needing it), so the pane does not fill up with old answers.
 - In the chat, each pin, clear or highlight call draws as one line (`📌 Pinned D5 decision · topic`), since the pane already shows the item in full; ctrl+o shows the whole call.
@@ -28,7 +28,7 @@ When you ask a question mid-task, the answer scrolls away as soon as the work go
 | Move between cards | `tab` |
 | Expand or collapse a card | `enter` on its header, or click it |
 | Ack the expanded card | `x`, or click `[x] ack` |
-| Ack from the prompt | `/ack` (expanded card), `/ack D2`, `/ack all` |
+| Ack from the prompt | `/ack` (expanded card), `` /ack `2 ``, `/ack A1`, `/ack all` |
 | Answer a specific item | `#` in the prompt box, pick it, write your reply |
 | Open a card's image full size | click the thumbnail, or `enter` on it |
 | Show the pane | `/attention` |
@@ -40,7 +40,7 @@ You can also just say in chat that you have taken something in; Claude clears it
 The plugin gives Claude two tools:
 
 - `pin_item` with `kind` (`answer` or `decision`), `topic`, `question`, `body` (markdown), an optional `image` (absolute path to a PNG, such as a chart or screenshot) and an optional `supersedes` list of earlier ids. Claude calls it in the same reply that answers your question or asks you to decide, including when that reply ends its turn.
-- `clear_items` with `ids` (labels such as `D2`, or older `a3` ids) and a `reason` (`acked` or `superseded`). When you send a message, Claude first clears the items it dealt with.
+- `clear_items` with `ids` (labels such as `` `2 `` or `A1`; `D2` and older `a3` ids also work) and a `reason` (`acked` or `superseded`). When you send a message, Claude first clears the items it dealt with.
 
 Both answer without a permission prompt, since they only change the plugin's own state.
 

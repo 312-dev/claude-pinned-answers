@@ -4,8 +4,8 @@
 // Claude pins an item with the pin_item tool (kind, topic, question, full
 // markdown body, optional PNG shown as a thumbnail that opens on click) and
 // clears one with clear_items, or by naming it in a later pin's `supersedes`.
-// Each pin is labelled per chat, D1, D2... for decisions and A1, A2... for
-// answers. Typing `#` in the prompt box lists the open items, and a `#D2` in a
+// Each pin is labelled per chat, `1, `2... for decisions and A1, A2... for
+// answers. Typing ` or # in the prompt box lists the open items, and a `2 or #A1 in a
 // sent prompt gets a note for the model naming the item, so the reply targets it;
 // every prompt also carries one listing the open items and their ages. The card
 // the draft's last `#` reference names expands as it is typed, and stays
@@ -27,7 +27,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { PinKind, PinnedBoard, PinnedImage } from '../types'
-import { addPin, ageOf, closeByPerson, endTurn, isBehind, isNamed, isPaneWanted, kindOf, labelOf, labelled, ordered, removePins, setHighlight, startStep, startTurn } from './board'
+import { addPin, ageOf, closeByPerson, endTurn, isBehind, isNamed, isPaneWanted, kindOf, labelOf, labelled, ordered, refOf, removePins, setHighlight, startStep, startTurn } from './board'
 
 const PANE = 'pinned-answers'
 // Transparent: no fill under the cards, which carry their own borders.
@@ -61,8 +61,8 @@ const PIN_DESCRIPTION = [
   'Pass it restated in full: a few sentences of markdown, self-contained, readable without the chat around it',
   '(for a decision: the options and your recommendation).',
   'Skip it for chit-chat, confirmations and progress reports on a task.',
-  'Each pin gets a label, D1, D2... for decisions and A1, A2... for answers, which the user may reply by',
-  '("#D2 yes"); a prompt that names one carries a note saying which item it is.',
+  'Each pin gets a label, `1, `2... (a backtick and a number) for decisions and A1, A2... for answers, which the user may',
+  'reply by ("`2 yes", "#A1 thanks"); a prompt that names one carries a note saying which item it is.',
   'When this replaces an earlier pin (a correction, or the same question answered again),',
   'list the earlier labels in `supersedes` and they clear.',
   'To also highlight this chat in the sidebar, pass `highlight` with a few words saying why (see highlight_chat).',
@@ -78,7 +78,7 @@ const HIGHLIGHT_DESCRIPTION = [
 ].join(' ')
 
 const CLEAR_DESCRIPTION = [
-  'Clear pinned items by label (D2, A1) or id. When the user sends a message, first clear every open item that message dealt with',
+  'Clear pinned items by label (`2, A1) or id. When the user sends a message, first clear every open item that message dealt with',
   "(answered the decision, followed up on the answer, said it is done): reason 'acked'.",
   "Clear one that later work makes wrong or moot with reason 'superseded', and so too each answer gone stale:",
   "its subject finished, or several of the user's messages old with nothing since needing it.",
@@ -139,16 +139,18 @@ function summary(b: PinnedBoard): string {
   return 'Open: ' + ordered(b).map(p => `${labelOf(p)} (${kindOf(p)}: ${p.topic})`).join(', ')
 }
 
-// `#D2`, `#a1`: a reference to an open item in a prompt.
-const REF = /#([DA]\d+)\b/gi
+// `` `2 `` (a decision), `#A1` (an answer; `#D2` still names a decision): a
+// reference to an open item in a prompt.
+const REF = /(?:#([DA]\d+)|`(\d+))(?![\w`])/gi
+const refsIn = (text: string) => [...text.matchAll(REF)].map(m => (m[1] !== undefined ? m[1] : `\`${m[2] ?? ''}`))
 
 // The note added under a prompt that names open items, so the model reads
 // exactly which items the person meant.
 function refNote(b: PinnedBoard, text: string): string | null {
-  const named = [...text.matchAll(REF)].map(m => m[1] ?? '')
+  const named = refsIn(text)
   const pins = b.pins.filter(p => named.some(ref => isNamed(p, ref)))
   if (pins.length === 0) return null
-  const lines = pins.map(p => `- #${labelOf(p)} (${kindOf(p)}, "${p.topic}"): ${p.question || p.answer.slice(0, 200)}`)
+  const lines = pins.map(p => `- ${refOf(p)} (${kindOf(p)}, "${p.topic}"): ${p.question || p.answer.slice(0, 200)}`)
   return ['[pinned items this message names]', ...lines].join('\n')
 }
 
@@ -175,7 +177,7 @@ function openNote(b: PinnedBoard): string | null {
 
 // The open item the last `#` reference in a draft names, if any.
 function lastRef(b: PinnedBoard, text: string): string | null {
-  const named = [...text.matchAll(REF)].map(m => m[1] ?? '')
+  const named = refsIn(text)
   for (const ref of named.reverse()) {
     const hit = b.pins.find(p => isNamed(p, ref))
     if (hit !== undefined) return hit.id
@@ -278,7 +280,7 @@ function toolLine(tool: string, input: unknown, output: unknown, isRunning: bool
   const said = typeof output === 'string' ? output : JSON.stringify(output ?? '')
   if (tool === PIN_TOOL) {
     const isDecision = args.kind === 'decision'
-    const label = /Pinned as ([DA]\d+)/.exec(said)?.[1]
+    const label = /Pinned as (`\d+|[DA]\d+)/.exec(said)?.[1]
     const what = isDecision ? 'decision' : 'answer'
     return { head: isRunning || label === undefined ? `Pinning ${what}` : `Pinned ${label} ${what}`, tail: text(args.topic), color: isDecision ? ORANGE : TEAL }
   }
@@ -363,7 +365,7 @@ export const register: Register = on => {
     await $.command.register({ name: 'attention', description: 'Show the Needs attention pane' })
     await $.command.register({
       name: 'ack',
-      description: 'Acknowledge the expanded pinned item (or: /ack all, /ack D2)',
+      description: 'Acknowledge the expanded pinned item (or: /ack all, /ack `2, /ack A1)',
       argumentHint: '[all | id]',
     })
     await update($, board, labelled, { lasts: 'transcript' })
@@ -384,7 +386,7 @@ export const register: Register = on => {
   // such as another session's message or a background task's notification,
   // hold nothing: no item can have been answered by them.
   // Beside the prompt, for the model only, go a note listing the open items
-  // with their ages (openNote) and, when a `#D2` names an open item, a note
+  // with their ages (openNote) and, when a `2 or #A1 names an open item, a note
   // spelling out which, so the reply cannot attach it to the wrong one.
   on('prompt.submit', async ($, e, next) => {
     if (!PERSON_ORIGINS.has(e.origin.kind)) return next(e)
@@ -398,18 +400,18 @@ export const register: Register = on => {
     return next(notes.length === 0 ? e : { ...e, context: [...(e.context ?? []), ...notes] })
   })
 
-  // `#` in the prompt box lists the open items, decisions first; taking one
-  // writes `#D2`.
-  on('prompt.autocomplete', { token: /^#/ }, async ($, e, next) => {
+  // ` or # in the prompt box lists the open items, decisions first; taking one
+  // writes `2 or #A1.
+  on('prompt.autocomplete', { token: /^[#`]/ }, async ($, e, next) => {
     const mine = await next(e)
     const q = e.token.slice(1).toUpperCase()
     const rows = ordered(await read($, board))
-      .filter(p => q === '' || labelOf(p).toUpperCase().startsWith(q) || p.topic.toUpperCase().includes(q))
-      .map(p => ({ text: `#${labelOf(p)}`, label: `#${labelOf(p)} ${p.topic}`, description: p.question }))
+      .filter(p => q === '' || refOf(p).slice(1).toUpperCase().startsWith(q) || p.topic.toUpperCase().includes(q))
+      .map(p => ({ text: refOf(p), label: `${refOf(p)} ${p.topic}`, description: p.question }))
     return { suggestions: [...mine.suggestions, ...rows] }
   })
 
-  // As the person types, the card their last `#D2` names expands. Taking a
+  // As the person types, the card their last `2 or #A1 names expands. Taking a
   // row from the `#` list fills the box without an edit, hence prompt.change.
   on('prompt.edit', async ($, e, next) => {
     const box = await next(e)
