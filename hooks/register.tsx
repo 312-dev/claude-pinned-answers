@@ -554,7 +554,7 @@ export const register: Register = on => {
         <Box key={key} flexDirection="row" justifyContent="space-between">
           <Button key={`hdr:${key}`} plain onPress={toggle(p.id)}>
             <Text>
-              <Text bold color={isDecision ? ORANGE : TEAL}>{`${labelOf(p)} ${isDecision ? 'DECISION' : 'ANSWER'}`}</Text>
+              <Text bold color={isDecision ? ORANGE : TEAL}>{labelOf(p)}</Text>
               <Text color={isDecision ? ORANGE : TEAL}>{` ${p.topic}`}</Text>
             </Text>
           </Button>
@@ -562,9 +562,28 @@ export const register: Register = on => {
         </Box>
       )
     }
+    // With more than one item open, each kind gets a section header above its
+    // cards; the card headers carry only the label and topic, in the kind's color.
+    const list = ordered(b)
+    const isSectioned = list.length > 1
     const cards = []
-    for (const p of ordered(b)) {
+    // Rows of the list above the open card's header, for the sticky header.
+    let openRow = -1
+    let rows = 0
+    for (const [i, p] of list.entries()) {
       const isOpen = p.id === openId
+      if (isSectioned && kindOf(p) !== kindOf(list[i - 1] ?? ({} as never))) {
+        const isDecision = kindOf(p) === 'decision'
+        const n = list.filter(q => kindOf(q) === kindOf(p)).length
+        cards.push(
+          <Text key={`sec:${kindOf(p)}`} bold color={isDecision ? ORANGE : TEAL}>
+            {`${isDecision ? 'DECISIONS' : 'ANSWERS'} · ${n}`}
+          </Text>,
+        )
+        rows += 1
+      }
+      if (isOpen) openRow = rows + 1
+      rows += 3
       const parts = [header(p, `h:${p.id}`)]
       if (isOpen) {
         if (p.question !== '') parts.push(<Text dimColor italic>{p.question}</Text>)
@@ -585,12 +604,10 @@ export const register: Register = on => {
 
     // Sticky header: once the open card's own header has scrolled above the
     // window, a copy stays under the title. A collapsed card is three rows
-    // (border, header, border) and only the open card is taller, so its
-    // header sits on row 3k + 1 of the list, k being the cards before it.
-    const list = ordered(b)
-    const at = list.findIndex(p => p.id === openId)
-    const open = at < 0 ? undefined : list[at]
-    const isStuck = open !== undefined && e.props.scroll.offset > 3 * at + 1
+    // (border, header, border), a section header one, and only the open card
+    // is taller, so its header's row is counted while the list is built.
+    const open = list.find(p => p.id === openId)
+    const isStuck = open !== undefined && openRow >= 0 && e.props.scroll.offset > openRow
     return (
       <Box flexDirection="column">
         <Text dimColor>{`📌 NEEDS ATTENTION · ${b.pins.length} open`}</Text>

@@ -2,7 +2,7 @@
 
 A Claude Code plugin that keeps what needs your attention in a side pane until it is dealt with: Claude's answers to your questions, and the decisions Claude is waiting on from you.
 
-When you ask a question mid-task, the answer scrolls away as soon as the work goes on, and a question Claude asks you at the end of a long reply is easy to skip. With this plugin Claude pins each one as a card in a "Needs attention" pane beside the chat: an ANSWER card (a topic, your question, the full answer) or a DECISION card (a topic, what it needs from you, the options and its recommendation). A card stays until you ack it, Claude clears it because your message dealt with it, or a later pin supersedes it. A message of yours about something else leaves it open.
+When you ask a question mid-task, the answer scrolls away as soon as the work goes on, and a question Claude asks you at the end of a long reply is easy to skip. With this plugin Claude pins each one as a card in a "Needs attention" pane beside the chat: an answer card in teal (a topic, your question, the full answer) or a decision card in orange (a topic, what it needs from you, the options and its recommendation). A card's header is its label and topic in its kind's color; with more than one item open, Decisions and Answers each get a section header. A card stays until you ack it, Claude clears it because your message dealt with it, or a later pin supersedes it. A message of yours about something else leaves it open.
 
 ![The pane docked beside the chat, one card expanded](docs/screenshot.png)
 
@@ -12,7 +12,7 @@ When you ask a question mid-task, the answer scrolls away as soon as the work go
 - It opens once more output lands below an item (Claude kept working, or you moved on to something else), and closes again when no such item is left.
 - In a terminal under 144 columns Claude Code keeps an unasked pane hidden, so the status line shows `📌 N need attention · /attention to show` instead. `/attention` opens it at any width.
 - Each card has a label, counted per chat: `` `1 ``, `` `2 ``... (a backtick and a number) for decisions, A1, A2... for answers. Type `` ` `` or `#` in the prompt box to pick an open item (`` `2 `` or `#A1`, filtered by number or topic as you type); when you send, the plugin adds a note for Claude naming that item, so it cannot attach your reply to the wrong one. The older `#D2` form still works. The card your draft's last reference names expands as you type, and stays expanded after you send.
-- In cmux with Grayson's custom sidebar, the chat's row shows its open DECISION count as an orange badge, in place of the blue unread count (`cmux-sidebar-decisions` in his dotfiles; elsewhere nothing happens).
+- In cmux with Grayson's custom sidebar, the chat's row shows its open decision count as an orange badge, in place of the blue unread count (`cmux-sidebar-decisions` in his dotfiles; elsewhere nothing happens).
 - Each of your messages carries a note for Claude alone (not shown in the chat) listing every open item and how many of your messages ago it was pinned, with the order to clear what the message dealt with and any answer gone stale (3 or more messages old with nothing needing it), so the pane does not fill up with old answers.
 - Scrolling a long open card keeps its header line pinned under the pane's title, so you still see which item you are reading.
 - In the chat, each pin, clear or highlight call draws as one line (`📌 Pinned D5 decision · topic`), since the pane already shows the item in full; ctrl+o shows the whole call.

@@ -306,7 +306,7 @@ test('a pin, clear or highlight call draws one line in the transcript; ctrl+o sh
   await ui.unmount()
 })
 
-test("the open card's header sticks under the title once it scrolls above the window", async ($, on) => {
+test("sections group the kinds, and the open card's header sticks once it scrolls above the window", async ($, on) => {
   on('tool.register', (_, e) => ({ value: { tool: `mcp__pinned-answers__${e.name}` } }))
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
@@ -327,6 +327,13 @@ test("the open card's header sticks under the title once it scrolls above the wi
     await ui.unmount()
     return stuck
   }
+  // More than one item: each kind gets a section header; cards carry only label and topic.
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: 'DECISIONS · 1' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'ANSWERS · 2' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: '`1' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /DECISION$|ANSWER$/ })).toBeUndefined()
+  await ui.unmount()
   expect(await at(0)).toBe(false) // its own header is in view
   expect(await at(1)).toBe(false)
   expect(await at(25)).toBe(true) // scrolled into its body
