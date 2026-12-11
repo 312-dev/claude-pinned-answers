@@ -7,7 +7,8 @@
 // Each pin is labelled per chat, `1, `2... for decisions and A1, A2... for
 // answers. Typing ` or # in the prompt box lists the open items, and a `2 or #A1 in a
 // sent prompt gets a note for the model naming the item, so the reply targets it;
-// every prompt also carries one listing the open items and their ages. The card
+// every prompt also carries one listing the open items and their ages, and one
+// naming no item carries the card open in the pane on screen. The card
 // the draft's last `#` reference names expands as it is typed, and stays
 // expanded once the prompt is sent.
 // The user acks a card in the pane (click, or ctrl+x tab then `x`) or with
@@ -172,6 +173,19 @@ function openNote(b: PinnedBoard): string | null {
     "Start this reply with clear_items (reason 'acked') on every item this message dealt with. Also clear (reason 'superseded')",
     `every answer that has gone stale: its subject is finished, a later item replaced it, or it is ${STALE_PROMPTS} or more of the user's messages old`,
     "and nothing since has needed it. Keep a decision open only while you are still waiting on the user for it.",
+  ].join('\n')
+}
+
+// The card open in the pane on screen as the person sent a prompt that names
+// no item: what they were reading, so a reply that would be unclear on its own
+// ("yes", "go with B", "why?") is taken as being about it.
+function viewedNote(p: (PinnedBoard['pins'])[number]): string {
+  return [
+    `[pinned-answers: the user had ${refOf(p)} (${kindOf(p)}, "${p.topic}") open in the Needs attention pane as they sent this]`,
+    `Question: ${p.question}`,
+    p.answer.length > 1500 ? `${p.answer.slice(0, 1500)}...` : p.answer,
+    'If the message reads as a reply to this item, or would be ambiguous in the conversation otherwise, take it as being about this item.',
+    'If it plainly concerns something else, ignore this note.',
   ].join('\n')
 }
 
@@ -390,13 +404,18 @@ export const register: Register = on => {
   // spelling out which, so the reply cannot attach it to the wrong one.
   on('prompt.submit', async ($, e, next) => {
     if (!PERSON_ORIGINS.has(e.origin.kind)) return next(e)
+    // What the person is looking at as they send: the card open in a pane on
+    // screen, read before the prompt moves the expanded card.
+    const pane = (await $.ui.panes()).find(p => p.id === PANE)
+    const viewedId = pane?.isPlaced === true && pane.isShown ? await openCard($) : null
     await update($, board, startTurn, { lasts: 'transcript' })
     const ref = lastRef(await read($, board), e.text)
     await update($, expanded, () => ref)
     await sync($)
     if (e.command !== undefined) return next(e)
     const b = await read($, board)
-    const notes = [refNote(b, e.text), openNote(b)].filter((n): n is string => n !== null)
+    const viewed = refsIn(e.text).length > 0 ? undefined : b.pins.find(p => p.id === viewedId)
+    const notes = [refNote(b, e.text), viewed === undefined ? null : viewedNote(viewed), openNote(b)].filter((n): n is string => n !== null)
     return next(notes.length === 0 ? e : { ...e, context: [...(e.context ?? []), ...notes] })
   })
 

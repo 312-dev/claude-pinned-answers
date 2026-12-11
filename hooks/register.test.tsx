@@ -338,3 +338,41 @@ test("sections group the kinds, and the open card's header sticks once it scroll
   expect(await at(1)).toBe(false)
   expect(await at(25)).toBe(true) // scrolled into its body
 })
+
+test('a prompt naming no item carries the card open in the pane on screen', async ($, on) => {
+  let isPaneUp = false
+  on('tool.register', (_, e) => ({ value: { tool: `mcp__pinned-answers__${e.name}` } }))
+  on('command.register', (_, e) => ({ value: { command: e.name } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('ui.close', () => ({ value: undefined }))
+  on('ui.panes', () => ({ value: isPaneUp ? [{ id: 'pinned-answers', title: 'Needs attention', isShown: true, isFocused: false, isPlaced: true }] : [] }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('turn.start', () => ({ turnId: 't' }))
+  on('process.run', () => ({ value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  const contexts: string[] = []
+  on('prompt.submit', (_, e) => (contexts.push((e.context ?? []).join('\n---\n')), { value: undefined, text: e.text }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.turn.start({ text: 'q', turnId: 't1' })
+  await $.tool.call({ tool: PIN, kind: 'decision', topic: 'merge plan', question: 'Merge both branches?', body: 'A: merge now. B: hold.' })
+  await $.tool.call({ tool: PIN, kind: 'answer', topic: 'other', question: 'q?', body: 'a' })
+  const send = (text: string) => $.prompt.submit({ text, origin: { kind: 'composer' } } as never)
+
+  isPaneUp = true
+  await send('go with A')
+  // The pane opens the newest card by default: A1.
+  expect(contexts.at(-1)).toContain('the user had #A1 (answer, "other") open in the Needs attention pane')
+  // Expanding the decision makes it the one read.
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'hdr:h:D1' })
+  await ui.unmount()
+  await send('go with A')
+  expect(contexts.at(-1)).toContain('the user had `1 (decision, "merge plan") open in the Needs attention pane')
+  expect(contexts.at(-1)).toContain('A: merge now. B: hold.')
+  // A message that names an item gets that item's note, not the viewed one.
+  await send('#A1 thanks')
+  expect(contexts.at(-1)).not.toContain('open in the Needs attention pane as they sent')
+  // No pane on screen: nothing was being read.
+  isPaneUp = false
+  await send('go with A')
+  expect(contexts.at(-1)).not.toContain('open in the Needs attention pane as they sent')
+})
