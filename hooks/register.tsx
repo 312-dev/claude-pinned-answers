@@ -551,14 +551,20 @@ export const register: Register = on => {
     const header = (p: (typeof b.pins)[number], key: string) => {
       const isDecision = kindOf(p) === 'decision'
       return (
+        // One line: a long topic is cut with an ellipsis, and the time keeps
+        // its width instead of wrapping a character per row.
         <Box key={key} flexDirection="row" justifyContent="space-between">
-          <Button key={`hdr:${key}`} plain onPress={toggle(p.id)}>
-            <Text>
-              <Text bold color={isDecision ? ORANGE : TEAL}>{labelOf(p)}</Text>
-              <Text color={isDecision ? ORANGE : TEAL}>{` ${p.topic}`}</Text>
-            </Text>
-          </Button>
-          <Text dimColor>{isBehind(b, p) ? hhmm(p.at) : `${hhmm(p.at)} latest`}</Text>
+          <Box flexGrow={1} flexShrink={1}>
+            <Button key={`hdr:${key}`} plain onPress={toggle(p.id)}>
+              <Text wrap="truncate-end">
+                <Text bold color={isDecision ? ORANGE : TEAL}>{labelOf(p)}</Text>
+                <Text color={isDecision ? ORANGE : TEAL}>{` ${p.topic}`}</Text>
+              </Text>
+            </Button>
+          </Box>
+          <Box flexShrink={0} paddingLeft={1}>
+            <Text dimColor>{isBehind(b, p) ? hhmm(p.at) : `${hhmm(p.at)} latest`}</Text>
+          </Box>
         </Box>
       )
     }
