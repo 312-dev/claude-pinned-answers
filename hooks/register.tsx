@@ -548,21 +548,24 @@ export const register: Register = on => {
       )
     }
 
-    const cards = []
-    for (const p of ordered(b)) {
-      const isOpen = p.id === openId
+    const header = (p: (typeof b.pins)[number], key: string) => {
       const isDecision = kindOf(p) === 'decision'
-      const parts = [
-        <Box key={`h:${p.id}`} flexDirection="row" justifyContent="space-between">
-          <Button key={`hdr:${p.id}`} plain onPress={toggle(p.id)}>
+      return (
+        <Box key={key} flexDirection="row" justifyContent="space-between">
+          <Button key={`hdr:${key}`} plain onPress={toggle(p.id)}>
             <Text>
               <Text bold color={isDecision ? ORANGE : TEAL}>{`${labelOf(p)} ${isDecision ? 'DECISION' : 'ANSWER'}`}</Text>
               <Text color={isDecision ? ORANGE : TEAL}>{` ${p.topic}`}</Text>
             </Text>
           </Button>
           <Text dimColor>{isBehind(b, p) ? hhmm(p.at) : `${hhmm(p.at)} latest`}</Text>
-        </Box>,
-      ]
+        </Box>
+      )
+    }
+    const cards = []
+    for (const p of ordered(b)) {
+      const isOpen = p.id === openId
+      const parts = [header(p, `h:${p.id}`)]
       if (isOpen) {
         if (p.question !== '') parts.push(<Text dimColor italic>{p.question}</Text>)
         parts.push(<Markdown text={p.answer} />)
@@ -580,9 +583,22 @@ export const register: Register = on => {
       )
     }
 
+    // Sticky header: once the open card's own header has scrolled above the
+    // window, a copy stays under the title. A collapsed card is three rows
+    // (border, header, border) and only the open card is taller, so its
+    // header sits on row 3k + 1 of the list, k being the cards before it.
+    const list = ordered(b)
+    const at = list.findIndex(p => p.id === openId)
+    const open = at < 0 ? undefined : list[at]
+    const isStuck = open !== undefined && e.props.scroll.offset > 3 * at + 1
     return (
       <Box flexDirection="column">
         <Text dimColor>{`📌 NEEDS ATTENTION · ${b.pins.length} open`}</Text>
+        {isStuck && open !== undefined ? (
+          <Box key="sticky" flexDirection="column" borderStyle="round" borderColor={BLUE} paddingX={1}>
+            {header(open, 'sticky-h')}
+          </Box>
+        ) : null}
         <Box flexDirection="column" overflowY="scroll" flexGrow={1}>
           {b.pins.length === 0 ? <Text dimColor>Nothing pinned.</Text> : cards}
         </Box>

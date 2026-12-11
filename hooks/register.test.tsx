@@ -305,3 +305,29 @@ test('a pin, clear or highlight call draws one line in the transcript; ctrl+o sh
   expect(await ui.find({ type: 'Text' })).toBeUndefined()
   await ui.unmount()
 })
+
+test("the open card's header sticks under the title once it scrolls above the window", async ($, on) => {
+  on('tool.register', (_, e) => ({ value: { tool: `mcp__pinned-answers__${e.name}` } }))
+  on('command.register', (_, e) => ({ value: { command: e.name } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('ui.panes', () => ({ value: [] }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('turn.start', () => ({ turnId: 't' }))
+  on('process.run', () => ({ value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.turn.start({ text: 'q', turnId: 't1' })
+  // Opened by default: the newest decision, drawn first. Two answers follow it.
+  await $.tool.call({ tool: PIN, kind: 'answer', topic: 'one', question: 'q1?', body: 'a1' })
+  await $.tool.call({ tool: PIN, kind: 'answer', topic: 'two', question: 'q2?', body: 'a2' })
+  await $.tool.call({ tool: PIN, kind: 'decision', topic: 'long', question: 'q3?', body: Array.from({ length: 60 }, (_, i) => `line ${i}`).join('\n\n') })
+
+  const at = async (offset: number) => {
+    const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: { ...PANE.props, scroll: { offset, bodyRows: 30 } } })
+    const stuck = (await ui.find({ key: 'hdr:sticky-h' })) !== undefined
+    await ui.unmount()
+    return stuck
+  }
+  expect(await at(0)).toBe(false) // its own header is in view
+  expect(await at(1)).toBe(false)
+  expect(await at(25)).toBe(true) // scrolled into its body
+})
