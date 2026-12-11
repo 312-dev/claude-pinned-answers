@@ -50,13 +50,13 @@ export function labelled(b: PinnedBoard): PinnedBoard {
 }
 
 /** Adds an item in the current step under the next D or A label, dropping the items it supersedes. */
-export function addPin(b: PinnedBoard, pin: Omit<PinnedAnswer, 'id' | 'step' | 'label'>, supersedes: readonly string[]): PinnedBoard {
+export function addPin(b: PinnedBoard, pin: Omit<PinnedAnswer, 'id' | 'step' | 'label' | 'prompt'>, supersedes: readonly string[]): PinnedBoard {
   const base = labelled(b)
   const isDecision = (pin.kind ?? 'answer') === 'decision'
   const dseq = (base.dseq ?? 0) + (isDecision ? 1 : 0)
   const aseq = (base.aseq ?? 0) + (isDecision ? 0 : 1)
   const label = isDecision ? `D${dseq}` : `A${aseq}`
-  const added: PinnedAnswer = { ...pin, id: label, label, step: base.step }
+  const added: PinnedAnswer = { ...pin, id: label, label, step: base.step, prompt: base.prompts ?? 0 }
   const kept = base.pins.filter(p => !supersedes.some(ref => isNamed(p, ref)))
   return { ...base, dseq, aseq, pins: [...kept, added] }
 }
@@ -72,7 +72,12 @@ export function removePins(b: PinnedBoard, refs: readonly string[]): PinnedBoard
  */
 export function startTurn(b: PinnedBoard): PinnedBoard {
   const { highlight: _, ...rest } = b
-  return { ...rest, hold: b.step + 2, isIdle: false }
+  return { ...rest, hold: b.step + 2, isIdle: false, prompts: (b.prompts ?? 0) + 1 }
+}
+
+/** How many of the person's prompts have come since the item was pinned; null for a pin stored before prompts were counted. */
+export function ageOf(b: PinnedBoard, p: PinnedAnswer): number | null {
+  return p.prompt === undefined ? null : (b.prompts ?? 0) - p.prompt
 }
 
 /** Highlights the chat's sidebar row with a short reason; an empty reason removes it. */

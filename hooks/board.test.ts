@@ -5,7 +5,7 @@
 
 import { expect, test } from 'claude-code/testing'
 
-import { addPin, closeByPerson, endTurn, isPaneWanted, labelled, ordered, removePins, startStep, startTurn } from './board'
+import { addPin, ageOf, closeByPerson, endTurn, isPaneWanted, labelled, ordered, removePins, startStep, startTurn } from './board'
 import type { PinKind, PinnedBoard } from '../types'
 
 const EMPTY: PinnedBoard = { pins: [], step: 0, seq: 0 }
@@ -129,4 +129,16 @@ test('an open decision shows once the turn ends, even as the latest message', ()
 
   let a = endTurn(addPin(startStep(startTurn(EMPTY)), pin('an answer'), []))
   expect(isPaneWanted(a)).toBe(false) // a turn-ending answer still waits to be buried
+})
+
+test("an item's age counts the person's prompts since it was pinned", () => {
+  let b: PinnedBoard = { pins: [], step: 0, seq: 0 }
+  b = addPin(b, { kind: 'answer', topic: 't', question: 'q', answer: 'a', at: 0 }, [])
+  const [first] = b.pins
+  expect(ageOf(b, first!)).toBe(0)
+  b = startTurn(b)
+  b = startTurn(endTurn(b))
+  expect(ageOf(b, b.pins[0]!)).toBe(2)
+  // A pin stored before prompts were counted has no age.
+  expect(ageOf(b, { ...b.pins[0]!, prompt: undefined })).toBe(null)
 })

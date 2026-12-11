@@ -50,7 +50,8 @@ test('the pane follows the visibility rule, supersede and ack', async ($, on) =>
   on('turn.start', () => ({ turnId: `t${++turns}` }))
   const seen: string[] = []
   const texts: string[] = []
-  on('prompt.submit', (_, e) => (seen.push(e.origin.kind), texts.push(e.text), { value: undefined, text: e.text }))
+  const contexts: string[] = []
+  on('prompt.submit', (_, e) => (seen.push(e.origin.kind), texts.push(e.text), contexts.push((e.context ?? []).join('\n---\n')), { value: undefined, text: e.text }))
   on('prompt.autocomplete', () => ({ suggestions: [] }))
   on('prompt.edit', (_, e) => ({ text: e.text + e.inputText, cursor: e.cursor + e.inputText.length }))
   on('prompt.change', () => ({ text: '' }))
@@ -113,9 +114,15 @@ test('the pane follows the visibility rule, supersede and ack', async ($, on) =>
   await $.prompt.edit({ origin: { kind: 'composer' }, text: 'ok #A2 and #d', cursor: 13, start: 13, end: 13, inputText: '1' } as never)
   expect(await body('three')).toBe(true)
   await $.prompt.submit({ text: '#d1 yes', origin: { kind: 'composer' } } as never)
-  expect(texts.at(-1)).toContain('- #D1 (decision, "third"): q3?')
+  // The notes ride beside the prompt for the model; the prompt itself is as typed.
+  expect(texts.at(-1)).toBe('#d1 yes')
+  expect(contexts.at(-1)).toContain('- #D1 (decision, "third"): q3?')
+  // Every open item is listed with its age in the person's prompts.
+  expect(contexts.at(-1)).toMatch(/- D1 \(decision, "third"\), pinned \d+ of the user's messages ago|- D1 \(decision, "third"\), pinned in your last reply/)
+  expect(contexts.at(-1)).toContain("clear_items (reason 'acked')")
   await $.prompt.submit({ text: 'no refs here', origin: { kind: 'composer' } } as never)
   expect(texts.at(-1)).toBe('no refs here')
+  expect(contexts.at(-1)).not.toContain('names]')
   await step()
   await step()
 

@@ -24,6 +24,8 @@ export type PinnedAnswer = {
   at: number
   /** The main-loop model request it was pinned in (see PinnedBoard.step). */
   step: number
+  /** PinnedBoard.prompts when it was pinned; absent on pins stored before prompts were counted. */
+  prompt?: number
 }
 
 /** A PNG on this machine, with its pixel size read from its header. */
@@ -39,6 +41,8 @@ export type PinnedBoard = {
   hold?: number
   /** False from the person's prompt until the turn ends; an open decision shows while the chat is idle. Absent on boards stored before it, read as idle. */
   isIdle?: boolean
+  /** The person's prompts sent so far in this chat; an item's age is counted in them. */
+  prompts?: number
   /** Why Claude highlighted this chat in the cmux sidebar, a few words; absent when it is not highlighted. Cleared by the person's next prompt. */
   highlight?: string
   /** The last `a` id number handed out, before labels existed. */

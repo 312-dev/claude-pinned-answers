@@ -6,7 +6,8 @@
 // clears one with clear_items, or by naming it in a later pin's `supersedes`.
 // Each pin is labelled per chat, D1, D2... for decisions and A1, A2... for
 // answers. Typing `#` in the prompt box lists the open items, and a `#D2` in a
-// sent prompt gets a note naming the item, so the reply targets it. The card
+// sent prompt gets a note for the model naming the item, so the reply targets it;
+// every prompt also carries one listing the open items and their ages. The card
 // the draft's last `#` reference names expands as it is typed, and stays
 // expanded once the prompt is sent.
 // The user acks a card in the pane (click, or ctrl+x tab then `x`) or with
@@ -26,7 +27,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { PinKind, PinnedBoard, PinnedImage } from '../types'
-import { addPin, closeByPerson, endTurn, isBehind, isNamed, isPaneWanted, kindOf, labelOf, labelled, ordered, removePins, setHighlight, startStep, startTurn } from './board'
+import { addPin, ageOf, closeByPerson, endTurn, isBehind, isNamed, isPaneWanted, kindOf, labelOf, labelled, ordered, removePins, setHighlight, startStep, startTurn } from './board'
 
 const PANE = 'pinned-answers'
 // Transparent: no fill under the cards, which carry their own borders.
@@ -79,7 +80,9 @@ const HIGHLIGHT_DESCRIPTION = [
 const CLEAR_DESCRIPTION = [
   'Clear pinned items by label (D2, A1) or id. When the user sends a message, first clear every open item that message dealt with',
   "(answered the decision, followed up on the answer, said it is done): reason 'acked'.",
-  "Clear one that later work makes wrong or moot with reason 'superseded'.",
+  "Clear one that later work makes wrong or moot with reason 'superseded', and so too each answer gone stale:",
+  "its subject finished, or several of the user's messages old with nothing since needing it.",
+  'Each user message comes with a note listing the open items and their ages.',
   'A message of theirs about something else clears nothing: leave those items open, so the pane shows them.',
   'Returns the labels of the items still open.',
 ].join(' ')
@@ -147,6 +150,27 @@ function refNote(b: PinnedBoard, text: string): string | null {
   if (pins.length === 0) return null
   const lines = pins.map(p => `- #${labelOf(p)} (${kindOf(p)}, "${p.topic}"): ${p.question || p.answer.slice(0, 200)}`)
   return ['[pinned items this message names]', ...lines].join('\n')
+}
+
+// Beside each prompt of the person's, for the model only: every open item with
+// its age in the person's prompts, and the standing order to clear what is
+// done. Chats left to remember the board let answers pile up; this puts it in
+// front of the model at the one moment it decides what a message dealt with.
+export const STALE_PROMPTS = 3
+function openNote(b: PinnedBoard): string | null {
+  if (b.pins.length === 0) return null
+  const lines = ordered(b).map(p => {
+    const age = ageOf(b, p)
+    const when = age === null ? 'pinned before ages were kept' : age === 0 ? 'pinned in your last reply' : `pinned ${age} of the user's messages ago`
+    return `- ${labelOf(p)} (${kindOf(p)}, "${p.topic}"), ${when}`
+  })
+  return [
+    "[pinned-answers: items open in the user's Needs attention pane]",
+    ...lines,
+    "Start this reply with clear_items (reason 'acked') on every item this message dealt with. Also clear (reason 'superseded')",
+    `every answer that has gone stale: its subject is finished, a later item replaced it, or it is ${STALE_PROMPTS} or more of the user's messages old`,
+    "and nothing since has needed it. Keep a decision open only while you are still waiting on the user for it.",
+  ].join('\n')
 }
 
 // The open item the last `#` reference in a draft names, if any.
@@ -359,8 +383,9 @@ export const register: Register = on => {
   // clears the items that prompt dealt with (see board.ts). Turns that other senders start,
   // such as another session's message or a background task's notification,
   // hold nothing: no item can have been answered by them.
-  // A `#D2` in the prompt names an open item: a note under the prompt spells
-  // out which, so the reply cannot attach it to the wrong one.
+  // Beside the prompt, for the model only, go a note listing the open items
+  // with their ages (openNote) and, when a `#D2` names an open item, a note
+  // spelling out which, so the reply cannot attach it to the wrong one.
   on('prompt.submit', async ($, e, next) => {
     if (!PERSON_ORIGINS.has(e.origin.kind)) return next(e)
     await update($, board, startTurn, { lasts: 'transcript' })
@@ -368,8 +393,9 @@ export const register: Register = on => {
     await update($, expanded, () => ref)
     await sync($)
     if (e.command !== undefined) return next(e)
-    const note = refNote(await read($, board), e.text)
-    return next(note === null ? e : { ...e, text: `${e.text}\n\n${note}` })
+    const b = await read($, board)
+    const notes = [refNote(b, e.text), openNote(b)].filter((n): n is string => n !== null)
+    return next(notes.length === 0 ? e : { ...e, context: [...(e.context ?? []), ...notes] })
   })
 
   // `#` in the prompt box lists the open items, decisions first; taking one
