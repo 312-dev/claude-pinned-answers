@@ -37,6 +37,7 @@ const PIN_TOOL = 'mcp__pinned-answers__pin_item'
 const PERSON_ORIGINS: ReadonlySet<string> = new Set(['composer', 'bridge'])
 const CLEAR_TOOL = 'mcp__pinned-answers__clear_items'
 const HIGHLIGHT_TOOL = 'mcp__pinned-answers__highlight_chat'
+const OWN_TOOL = /^mcp__pinned-answers__/
 const TEAL = '#3AA99F'
 const ORANGE = '#DA702C'
 const BLUE = '#4385BE'
@@ -246,6 +247,22 @@ async function pin($: EngineInterface, input: PinInput) {
   return { result: `Pinned as ${id}. ${summary(b)}` }
 }
 
+// The one line a call of this mod's tools draws in the transcript: what it
+// pinned, cleared or highlighted. A pin's label comes from its result.
+function toolLine(tool: string, input: unknown, output: unknown, isRunning: boolean): { head: string; tail: string; color: string } {
+  const args = (typeof input === 'object' && input !== null ? input : {}) as Record<string, unknown>
+  const said = typeof output === 'string' ? output : JSON.stringify(output ?? '')
+  if (tool === PIN_TOOL) {
+    const isDecision = args.kind === 'decision'
+    const label = /Pinned as ([DA]\d+)/.exec(said)?.[1]
+    const what = isDecision ? 'decision' : 'answer'
+    return { head: isRunning || label === undefined ? `Pinning ${what}` : `Pinned ${label} ${what}`, tail: text(args.topic), color: isDecision ? ORANGE : TEAL }
+  }
+  if (tool === CLEAR_TOOL) return { head: `Cleared ${ids(args.ids).join(', ')}`, tail: text(args.reason), color: BLUE }
+  const reason = text(args.reason)
+  return { head: reason === '' ? 'Highlight removed' : 'Highlighted chat', tail: reason, color: ORANGE }
+}
+
 async function clear($: EngineInterface, input: ClearInput) {
   const b = await remove($, ids(input.ids))
   return { result: `Cleared. ${summary(b)}` }
@@ -438,6 +455,23 @@ export const register: Register = on => {
     const left = await remove($, gone)
     await update($, expanded, () => null)
     return { text: `Acked ${b.pins.filter(p => gone.includes(p.id)).map(labelOf).join(', ')}. ${summary(left)}` }
+  })
+
+  // This mod's tool calls draw as one quiet line in the transcript: the pane
+  // already shows the item in full, so the call's input (the whole body) and
+  // its result would only say it twice. The ctrl+o transcript and --verbose
+  // (isExpanded) draw them as usual, and so does a call that errored.
+  on('ui.render', { component: 'ToolUse', props: { tool: OWN_TOOL } }, async ($, e, next) => {
+    const call = e.props
+    if (call.isExpanded === true || call.isErrored || call.isInterrupted) return next(e)
+    const { Text } = $.ui.resolve(e)
+    const line = toolLine(call.tool, call.input, call.output, call.isRunning)
+    return <Text>{[<Text color={line.color}>{`📌 ${line.head}`}</Text>, <Text dimColor>{line.tail === '' ? '' : ` · ${line.tail}`}</Text>]}</Text>
+  })
+  on('ui.render', { component: 'ToolResult', props: { tool: OWN_TOOL } }, async ($, e, next) => {
+    if (e.props.isExpanded === true || e.props.isErrored) return next(e)
+    const { Box } = $.ui.resolve(e)
+    return <Box />
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {

@@ -1,6 +1,6 @@
 {
   "name": "pinned-answers",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "A \"Needs attention\" side pane of Claude's answers to your questions and the decisions it is waiting on from you, each kept until it is dealt with.",
   "types": "./types/index.d.ts",
   "license": "MIT",

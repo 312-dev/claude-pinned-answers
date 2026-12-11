@@ -253,3 +253,45 @@ test('highlight_chat and a pin\'s highlight reach the sidebar; the next prompt r
   expect(sent.at(-1)).toEqual(['1', ''])
   expect(sent.length).toBe(5)
 })
+
+test('a pin, clear or highlight call draws one line in the transcript; ctrl+o shows it in full', async ($, on) => {
+  on('tool.register', (_, e) => ({ value: { tool: `mcp__pinned-answers__${e.name}` } }))
+  on('command.register', (_, e) => ({ value: { command: e.name } }))
+  on('ui.panes', () => ({ value: [] }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('process.run', () => ({ value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  const row = (tool: string, input: object, output: unknown, isExpanded?: boolean) => ({
+    plugin: 'pinned-answers',
+    component: 'ToolUse',
+    requestId: 'toolu_1',
+    surface: 'terminal',
+    props: { tool_use_id: 'toolu_1', tool: `mcp__pinned-answers__${tool}`, input, isRunning: false, isErrored: false, isInterrupted: false, output, ...(isExpanded === undefined ? {} : { isExpanded }) },
+  }) as never
+  const pinInput = { kind: 'decision', topic: '1Password CLI access', question: 'q?', body: 'a long body that should not show' }
+
+  let ui = await $.ui.mount(row('pin_item', pinInput, 'Pinned as D5. Open: D5 (decision: 1Password CLI access)'))
+  expect(await ui.find({ type: 'Text', text: /📌 Pinned D5 decision/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /long body/ })).toBeUndefined()
+  await ui.unmount()
+
+  ui = await $.ui.mount(row('clear_items', { ids: ['D4', 'A4'], reason: 'acked' }, 'Cleared.'))
+  expect(await ui.find({ type: 'Text', text: /📌 Cleared D4, A4/ })).toBeDefined()
+  await ui.unmount()
+
+  ui = await $.ui.mount(row('highlight_chat', { reason: 'build ready' }, 'Highlighted.'))
+  expect(await ui.find({ type: 'Text', text: /📌 Highlighted chat/ })).toBeDefined()
+  await ui.unmount()
+
+  // Expanded (ctrl+o): the mod steps aside.
+  ui = await $.ui.mount(row('pin_item', pinInput, 'Pinned as D5.', true))
+  expect(await ui.find({ type: 'Text', text: /📌/ })).toBeUndefined()
+  await ui.unmount()
+
+  // Its result block draws nothing while collapsed.
+  ui = await $.ui.mount({ plugin: 'pinned-answers', component: 'ToolResult', requestId: 'toolu_1', surface: 'terminal',
+    props: { tool_use_id: 'toolu_1', tool: 'mcp__pinned-answers__pin_item', output: 'Pinned as D5.', isErrored: false } } as never)
+  expect(await ui.find({ type: 'Text' })).toBeUndefined()
+  await ui.unmount()
+})
